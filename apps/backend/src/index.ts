@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import authRoutes from './routes/auth.routes';
 import userRoutes from './routes/users.routes';
 import assetRoutes from './routes/assets.routes';
+import maintenanceRoutes from './routes/maintenance.routes';
 
 dotenv.config();
 
@@ -28,6 +29,7 @@ app.use(express.json());
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/assets', assetRoutes);
+app.use('/api/maintenance', maintenanceRoutes);
 
 app.get('/api/health', async (req, res) => {
   try {

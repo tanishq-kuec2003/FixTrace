@@ -102,6 +102,11 @@ export default function Dashboard() {
                 {/* <-- ADDED: Edit button placed next to Delete inside a div wrapper --> */}
                 <div>
                   <button 
+                    onClick={() => navigate(`/assets/${asset.id}`, { state: { asset } })}
+                    style={{ padding: '6px 12px', backgroundColor: '#17a2b8', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '8px' }}>
+                    Logs
+                  </button>
+                  <button 
                     onClick={() => navigate('/edit-asset', { state: { asset } })}
                     style={{ padding: '6px 12px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '8px' }}>
                     Edit

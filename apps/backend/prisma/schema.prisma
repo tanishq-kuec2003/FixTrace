@@ -174,9 +174,22 @@ model Asset {
   department   Department?  @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   workOrders   WorkOrder[]
   history      AssetHistory[]
+  maintenanceLogs MaintenanceLog[]
 
   @@index([organizationId, category])
   @@index([organizationId, status])
+}
+
+model MaintenanceLog {
+  id          String   @id @default(uuid())
+  title       String
+  notes       String?
+  status      String   @default("OPEN") // OPEN, IN_PROGRESS, COMPLETED
+  performedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  assetId     String
+  asset       Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
 }
 
 // ==========================================
