@@ -13,6 +13,8 @@ export interface AuthRequest extends Request {
 const router = Router();
 const prisma = new PrismaClient();
 
+const VALID_LOG_STATUSES = new Set<string>(['OPEN', 'IN_PROGRESS', 'COMPLETED']);
+
 router.use(requireAuth);
 
 // GET /api/maintenance/:assetId - Fetch all logs for a specific asset
@@ -22,7 +24,6 @@ router.get('/:assetId', async (req: Request, res: Response): Promise<void> => {
     const { assetId } = req.params;
     const organizationId = authReq.user!.organizationId;
 
-    // Verify the asset belongs to this organization
     const asset = await prisma.asset.findFirst({
       where: { id: assetId, organizationId }
     });
@@ -52,7 +53,31 @@ router.post('/:assetId', async (req: Request, res: Response): Promise<void> => {
     const organizationId = authReq.user!.organizationId;
     const { title, notes, status } = req.body;
 
-    // Verify the asset belongs to this organization
+    if (typeof title !== 'string' || !title.trim()) {
+      res.status(400).json({ message: 'Maintenance log title is required' });
+      return;
+    }
+
+    let normalizedNotes: string | null = null;
+    if (notes !== undefined && notes !== null) {
+      if (typeof notes !== 'string') {
+        res.status(400).json({ message: 'Notes must be a string or null' });
+        return;
+      }
+      normalizedNotes = notes.trim() || null;
+    }
+
+    let normalizedStatus = 'OPEN';
+    if (status !== undefined) {
+      if (typeof status !== 'string' || !VALID_LOG_STATUSES.has(status)) {
+        res.status(400).json({
+          message: `Invalid log status. Allowed values: ${Array.from(VALID_LOG_STATUSES).join(', ')}`
+        });
+        return;
+      }
+      normalizedStatus = status;
+    }
+
     const asset = await prisma.asset.findFirst({
       where: { id: assetId, organizationId }
     });
@@ -64,9 +89,9 @@ router.post('/:assetId', async (req: Request, res: Response): Promise<void> => {
 
     const log = await prisma.maintenanceLog.create({
       data: {
-        title,
-        notes,
-        status: status || 'OPEN',
+        title: title.trim(),
+        notes: normalizedNotes,
+        status: normalizedStatus,
         assetId
       }
     });
@@ -86,7 +111,13 @@ router.patch('/:logId', async (req: Request, res: Response): Promise<void> => {
     const { status } = req.body;
     const organizationId = authReq.user!.organizationId;
 
-    // Verify the log belongs to an asset in the user's organization
+    if (typeof status !== 'string' || !VALID_LOG_STATUSES.has(status)) {
+      res.status(400).json({
+        message: `Invalid log status. Allowed values: ${Array.from(VALID_LOG_STATUSES).join(', ')}`
+      });
+      return;
+    }
+
     const existingLog = await prisma.maintenanceLog.findFirst({
       where: {
         id: logId,

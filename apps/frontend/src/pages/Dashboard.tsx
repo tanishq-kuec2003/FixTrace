@@ -2,30 +2,41 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 
-// Define the shape of our asset data
+type AssetStatus = 'OPERATIONAL' | 'DEGRADED' | 'DOWN' | 'MAINTENANCE' | 'RETIRED';
+
 interface Asset {
   id: string;
   name: string;
-  status: string;
-  serialNumber: string;
-  category?: string; // <-- ADDED: category field
+  status: AssetStatus;
+  serialNumber?: string | null;
+  category: string;
 }
+
+const ASSET_STATUSES: AssetStatus[] = [
+  'OPERATIONAL',
+  'DEGRADED',
+  'DOWN',
+  'MAINTENANCE',
+  'RETIRED',
+];
+
+const FILTER_OPTIONS: Array<'ALL' | AssetStatus> = ['ALL', ...ASSET_STATUSES];
 
 export default function Dashboard() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | AssetStatus>('ALL');
   const navigate = useNavigate();
 
   useEffect(() => {
     const fetchAssets = async () => {
       try {
-        // Our Axios interceptor automatically attaches the JWT token here!
         const response = await api.get('/assets');
         setAssets(response.data);
       } catch (err: any) {
         if (err.response?.status === 401) {
-          // If the token is expired or missing, kick them back to login
           localStorage.removeItem('token');
           navigate('/login');
         } else {
@@ -40,13 +51,11 @@ export default function Dashboard() {
   }, [navigate]);
 
   const handleDelete = async (assetId: string) => {
-    // Confirm before deleting to prevent accidents
     if (!window.confirm('Are you sure you want to delete this equipment?')) return;
 
     try {
       await api.delete(`/assets/${assetId}`);
-      // Remove the deleted asset from the UI instantly without refreshing the page
-      setAssets(assets.filter(asset => asset.id !== assetId));
+      setAssets(assets.filter((asset) => asset.id !== assetId));
     } catch (err: any) {
       alert('Failed to delete asset. Please try again.');
     }
@@ -57,69 +66,190 @@ export default function Dashboard() {
     navigate('/login');
   };
 
+  // KPI calculations matching schema.prisma AssetStatus enum
+  const totalCount = assets.length;
+  const operationalCount = assets.filter((a) => a.status === 'OPERATIONAL').length;
+  const degradedCount = assets.filter((a) => a.status === 'DEGRADED').length;
+  const downCount = assets.filter((a) => a.status === 'DOWN').length;
+  const maintenanceCount = assets.filter((a) => a.status === 'MAINTENANCE').length;
+  const retiredCount = assets.filter((a) => a.status === 'RETIRED').length;
+
+  // Combined search + status filter (null-safe on optional serialNumber)
+  const filteredAssets = assets.filter((asset) => {
+    const matchesStatus = statusFilter === 'ALL' || asset.status === statusFilter;
+    const query = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !query ||
+      asset.name.toLowerCase().includes(query) ||
+      (asset.serialNumber?.toLowerCase().includes(query) ?? false) ||
+      (asset.category?.toLowerCase().includes(query) ?? false);
+
+    return matchesStatus && matchesSearch;
+  });
+
+  const getStatusBadgeStyle = (status: string) => {
+    switch (status) {
+      case 'OPERATIONAL':
+        return { backgroundColor: '#d4edda', color: '#155724' };
+      case 'DEGRADED':
+        return { backgroundColor: '#ffe5d0', color: '#8a3c00' };
+      case 'DOWN':
+        return { backgroundColor: '#f8d7da', color: '#721c24' };
+      case 'MAINTENANCE':
+        return { backgroundColor: '#fff3cd', color: '#856404' };
+      case 'RETIRED':
+      default:
+        return { backgroundColor: '#e2e3e5', color: '#383d41' };
+    }
+  };
+
   return (
     <div style={{ padding: '40px', fontFamily: 'sans-serif', maxWidth: '1200px', margin: '0 auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px' }}>
-        <h2>Protected Assets Dashboard</h2>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+        <h2 style={{ margin: 0 }}>Protected Assets Dashboard</h2>
         <div>
-          <button 
+          <button
             onClick={() => navigate('/add-asset')}
-            style={{ padding: '8px 16px', backgroundColor: '#0056b3', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', marginRight: '10px' }}>
+            style={{ padding: '8px 16px', backgroundColor: '#0056b3', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', marginRight: '10px' }}
+          >
             + Add Equipment
           </button>
-          <button 
+          <button
             onClick={handleLogout}
-            style={{ padding: '8px 16px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>
+            style={{ padding: '8px 16px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+          >
             Logout
           </button>
+        </div>
+      </div>
+
+      {/* KPI Summary Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '16px', marginBottom: '24px' }}>
+        <div style={{ padding: '16px', borderRadius: '8px', border: '1px solid #ddd', backgroundColor: '#f8f9fa' }}>
+          <div style={{ fontSize: '13px', color: '#666' }}>Total Equipment</div>
+          <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#333' }}>{totalCount}</div>
+        </div>
+        <div style={{ padding: '16px', borderRadius: '8px', border: '1px solid #c3e6cb', backgroundColor: '#d4edda' }}>
+          <div style={{ fontSize: '13px', color: '#155724' }}>Operational</div>
+          <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#155724' }}>{operationalCount}</div>
+        </div>
+        <div style={{ padding: '16px', borderRadius: '8px', border: '1px solid #ffd4ad', backgroundColor: '#ffe5d0' }}>
+          <div style={{ fontSize: '13px', color: '#8a3c00' }}>Degraded</div>
+          <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#8a3c00' }}>{degradedCount}</div>
+        </div>
+        <div style={{ padding: '16px', borderRadius: '8px', border: '1px solid #f5c6cb', backgroundColor: '#f8d7da' }}>
+          <div style={{ fontSize: '13px', color: '#721c24' }}>Down</div>
+          <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#721c24' }}>{downCount}</div>
+        </div>
+        <div style={{ padding: '16px', borderRadius: '8px', border: '1px solid #ffeeba', backgroundColor: '#fff3cd' }}>
+          <div style={{ fontSize: '13px', color: '#856404' }}>In Maintenance</div>
+          <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#856404' }}>{maintenanceCount}</div>
+        </div>
+        <div style={{ padding: '16px', borderRadius: '8px', border: '1px solid #d6d8db', backgroundColor: '#e2e3e5' }}>
+          <div style={{ fontSize: '13px', color: '#383d41' }}>Retired</div>
+          <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#383d41' }}>{retiredCount}</div>
+        </div>
+      </div>
+
+      {/* Search & Status Filter Bar */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', marginBottom: '24px' }}>
+        <input
+          type="text"
+          placeholder="Search by name, serial number, or category..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          style={{ flex: '1 1 280px', padding: '10px 12px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '14px' }}
+        />
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {FILTER_OPTIONS.map((status) => (
+            <button
+              key={status}
+              onClick={() => setStatusFilter(status)}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '4px',
+                border: '1px solid #ccc',
+                cursor: 'pointer',
+                fontSize: '13px',
+                fontWeight: 'bold',
+                backgroundColor: statusFilter === status ? '#0056b3' : '#fff',
+                color: statusFilter === status ? '#fff' : '#333',
+              }}
+            >
+              {status}
+            </button>
+          ))}
         </div>
       </div>
 
       {error && <p style={{ color: 'red' }}>{error}</p>}
       {loading && <p>Loading your equipment...</p>}
 
+      {/* Asset Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '20px' }}>
-        {assets.length === 0 && !loading ? (
-          <p>No assets found for your organization.</p>
+        {!loading && filteredAssets.length === 0 ? (
+          <p style={{ color: '#666' }}>
+            {assets.length === 0
+              ? 'No assets found for your organization.'
+              : 'No assets match your current search or filter.'}
+          </p>
         ) : (
-          assets.map((asset) => (
-            <div key={asset.id} style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.1)', display: 'flex', flexDirection: 'column' }}>
-              <h3 style={{ margin: '0 0 10px 0', color: '#333' }}>{asset.name}</h3>
-              <p style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#666' }}><strong>SN:</strong> {asset.serialNumber}</p>
-              
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
-                <span style={{ 
-                  padding: '4px 8px', 
-                  backgroundColor: asset.status === 'OPERATIONAL' ? '#d4edda' : '#fff3cd', 
-                  color: asset.status === 'OPERATIONAL' ? '#155724' : '#856404', 
-                  borderRadius: '4px', 
-                  fontSize: '12px',
-                  fontWeight: 'bold'
-                }}>
-                  {asset.status}
-                </span>
-                
-                {/* <-- ADDED: Edit button placed next to Delete inside a div wrapper --> */}
-                <div>
-                  <button 
-                    onClick={() => navigate(`/assets/${asset.id}`, { state: { asset } })}
-                    style={{ padding: '6px 12px', backgroundColor: '#17a2b8', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '8px' }}>
-                    Logs
-                  </button>
-                  <button 
-                    onClick={() => navigate('/edit-asset', { state: { asset } })}
-                    style={{ padding: '6px 12px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '8px' }}>
-                    Edit
-                  </button>
-                  <button 
-                    onClick={() => handleDelete(asset.id)}
-                    style={{ padding: '6px 12px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>
-                    Delete
-                  </button>
+          filteredAssets.map((asset) => {
+            const badgeStyle = getStatusBadgeStyle(asset.status);
+            return (
+              <div
+                key={asset.id}
+                style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.1)', display: 'flex', flexDirection: 'column' }}
+              >
+                <h3 style={{ margin: '0 0 8px 0', color: '#333' }}>{asset.name}</h3>
+                <p style={{ margin: '0 0 4px 0', fontSize: '14px', color: '#666' }}>
+                  <strong>SN:</strong> {asset.serialNumber || 'N/A'}
+                </p>
+                {asset.category && (
+                  <p style={{ margin: '0 0 15px 0', fontSize: '13px', color: '#888' }}>
+                    <strong>Category:</strong> {asset.category}
+                  </p>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
+                  <span
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: '4px',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                      ...badgeStyle,
+                    }}
+                  >
+                    {asset.status}
+                  </span>
+
+                  <div>
+                    <button
+                      onClick={() => navigate(`/assets/${asset.id}`, { state: { asset } })}
+                      style={{ padding: '6px 12px', backgroundColor: '#17a2b8', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '8px' }}
+                    >
+                      Logs
+                    </button>
+                    <button
+                      onClick={() => navigate('/edit-asset', { state: { asset } })}
+                      style={{ padding: '6px 12px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '8px' }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => handleDelete(asset.id)}
+                      style={{ padding: '6px 12px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

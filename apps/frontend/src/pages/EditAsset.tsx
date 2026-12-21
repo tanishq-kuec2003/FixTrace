@@ -2,6 +2,14 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../lib/api';
 
+const ASSET_STATUSES = [
+  { value: 'OPERATIONAL', label: 'Operational' },
+  { value: 'DEGRADED', label: 'Degraded' },
+  { value: 'DOWN', label: 'Down' },
+  { value: 'MAINTENANCE', label: 'Maintenance' },
+  { value: 'RETIRED', label: 'Retired' },
+] as const;
+
 export default function EditAsset() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -19,10 +27,10 @@ export default function EditAsset() {
     if (!asset) {
       navigate('/dashboard');
     } else {
-      // Pre-fill the form with the existing data
-      setName(asset.name);
-      setSerialNumber(asset.serialNumber);
-      setStatus(asset.status);
+      // Pre-fill the form with the existing data (guarding nullable fields)
+      setName(asset.name || '');
+      setSerialNumber(asset.serialNumber || '');
+      setStatus(asset.status || 'OPERATIONAL');
       setCategory(asset.category || '');
     }
   }, [asset, navigate]);
@@ -32,8 +40,22 @@ export default function EditAsset() {
     setError('');
     setLoading(true);
 
+    const trimmedName = name.trim();
+    const trimmedCategory = category.trim();
+
+    if (!trimmedName || !trimmedCategory) {
+      setError('Asset name and category are required.');
+      setLoading(false);
+      return;
+    }
+
     try {
-      await api.put(`/assets/${asset.id}`, { name, serialNumber, status, category });
+      await api.put(`/assets/${asset.id}`, {
+        name: trimmedName,
+        serialNumber: serialNumber.trim() || null,
+        status,
+        category: trimmedCategory,
+      });
       navigate('/dashboard');
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to update asset.');
@@ -47,7 +69,7 @@ export default function EditAsset() {
     <div style={{ maxWidth: '500px', margin: '40px auto', padding: '30px', border: '1px solid #ddd', borderRadius: '8px', fontFamily: 'sans-serif' }}>
       <h2>Edit Equipment</h2>
       {error && <div style={{ color: 'red', marginBottom: '15px' }}>{error}</div>}
-      
+
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
         <div>
           <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '5px' }}>Asset Name</label>
@@ -55,8 +77,8 @@ export default function EditAsset() {
         </div>
 
         <div>
-          <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '5px' }}>Serial Number</label>
-          <input type="text" value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} required style={{ width: '100%', padding: '10px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box' }} />
+          <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '5px' }}>Serial Number (optional)</label>
+          <input type="text" value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} style={{ width: '100%', padding: '10px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box' }} />
         </div>
 
         <div>
@@ -67,9 +89,11 @@ export default function EditAsset() {
         <div>
           <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '5px' }}>Status</label>
           <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: '100%', padding: '10px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box' }}>
-            <option value="OPERATIONAL">Operational</option>
-            <option value="MAINTENANCE">Maintenance</option>
-            <option value="OFFLINE">Offline</option>
+            {ASSET_STATUSES.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </div>
 

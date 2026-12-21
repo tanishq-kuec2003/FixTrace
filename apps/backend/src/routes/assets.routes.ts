@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, AssetStatus, Prisma } from '@prisma/client';
 import { requireAuth } from '../middleware/authMiddleware';
 
 // Custom request type
@@ -14,26 +14,58 @@ export interface AuthRequest extends Request {
 const router = Router();
 const prisma = new PrismaClient();
 
+const VALID_ASSET_STATUSES = new Set<string>(Object.values(AssetStatus));
+
+function isAssetStatus(value: unknown): value is AssetStatus {
+  return typeof value === 'string' && VALID_ASSET_STATUSES.has(value);
+}
+
 // Lock down all routes in this file
 router.use(requireAuth);
 
 // POST /api/assets - Create a new piece of equipment
-// POST /api/assets - Create a new piece of equipment
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthRequest;
-    
-    // 1. Extract 'category' from the request body
-    const { name, status, serialNumber, category } = req.body; 
+    const { name, status, serialNumber, category } = req.body;
     const organizationId = authReq.user!.organizationId;
+
+    if (typeof name !== 'string' || !name.trim()) {
+      res.status(400).json({ message: 'Asset name is required' });
+      return;
+    }
+
+    if (typeof category !== 'string' || !category.trim()) {
+      res.status(400).json({ message: 'Asset category is required' });
+      return;
+    }
+
+    let normalizedStatus: AssetStatus = AssetStatus.OPERATIONAL;
+    if (status !== undefined) {
+      if (!isAssetStatus(status)) {
+        res.status(400).json({
+          message: `Invalid status. Allowed values: ${Array.from(VALID_ASSET_STATUSES).join(', ')}`
+        });
+        return;
+      }
+      normalizedStatus = status;
+    }
+
+    let normalizedSerialNumber: string | null = null;
+    if (serialNumber !== undefined && serialNumber !== null) {
+      if (typeof serialNumber !== 'string') {
+        res.status(400).json({ message: 'Serial number must be a string or null' });
+        return;
+      }
+      normalizedSerialNumber = serialNumber.trim() || null;
+    }
 
     const asset = await prisma.asset.create({
       data: {
-        name,
-        status: status || 'OPERATIONAL',
-        serialNumber,
-        // 2. Add category to the database payload (with a safe fallback)
-        category: category || 'UNCATEGORIZED',
+        name: name.trim(),
+        status: normalizedStatus,
+        serialNumber: normalizedSerialNumber,
+        category: category.trim(),
         organizationId
       }
     });
@@ -46,9 +78,8 @@ router.post('/', async (req: Request, res: Response) => {
 });
 
 // GET /api/assets - List all equipment for the user's organization
-router.get('/', async (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
-    // Cast the request inside the function to keep Express signature happy
     const authReq = req as AuthRequest;
     const organizationId = authReq.user!.organizationId;
 
@@ -58,9 +89,32 @@ router.get('/', async (req: Request, res: Response) => {
     });
 
     res.json(assets);
-  } catch (error: any) { // Added ': any' to fix strict catch block errors
+  } catch (error: any) {
     console.error('Error fetching assets:', error);
     res.status(500).json({ message: 'Failed to fetch assets' });
+  }
+});
+
+// GET /api/assets/:id - Fetch a single asset securely
+router.get('/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const authReq = req as AuthRequest;
+    const assetId = req.params.id;
+    const organizationId = authReq.user!.organizationId;
+
+    const asset = await prisma.asset.findFirst({
+      where: { id: assetId, organizationId }
+    });
+
+    if (!asset) {
+      res.status(404).json({ message: 'Asset not found or unauthorized' });
+      return;
+    }
+
+    res.json(asset);
+  } catch (error: any) {
+    console.error('Error fetching asset:', error);
+    res.status(500).json({ message: 'Failed to fetch asset' });
   }
 });
 
@@ -71,11 +125,10 @@ router.delete('/:id', async (req: Request, res: Response): Promise<void> => {
     const assetId = req.params.id;
     const organizationId = authReq.user!.organizationId;
 
-    // 1. Verify the asset exists AND belongs to the user's organization
     const existingAsset = await prisma.asset.findFirst({
-      where: { 
-        id: assetId, 
-        organizationId: organizationId 
+      where: {
+        id: assetId,
+        organizationId
       }
     });
 
@@ -84,7 +137,6 @@ router.delete('/:id', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // 2. Delete it
     await prisma.asset.delete({
       where: { id: assetId }
     });
@@ -104,7 +156,6 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
     const organizationId = authReq.user!.organizationId;
     const { name, status, serialNumber, category } = req.body;
 
-    // 1. Verify the asset exists and belongs to the user's organization
     const existingAsset = await prisma.asset.findFirst({
       where: { id: assetId, organizationId }
     });
@@ -114,15 +165,53 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // 2. Update the fields
+    const updateData: Prisma.AssetUpdateInput = {};
+
+    if (name !== undefined) {
+      if (typeof name !== 'string' || !name.trim()) {
+        res.status(400).json({ message: 'Asset name must be a non-empty string' });
+        return;
+      }
+      updateData.name = name.trim();
+    }
+
+    if (category !== undefined) {
+      if (typeof category !== 'string' || !category.trim()) {
+        res.status(400).json({ message: 'Asset category must be a non-empty string' });
+        return;
+      }
+      updateData.category = category.trim();
+    }
+
+    if (status !== undefined) {
+      if (!isAssetStatus(status)) {
+        res.status(400).json({
+          message: `Invalid status. Allowed values: ${Array.from(VALID_ASSET_STATUSES).join(', ')}`
+        });
+        return;
+      }
+      updateData.status = status;
+    }
+
+    if (serialNumber !== undefined) {
+      if (serialNumber === null) {
+        updateData.serialNumber = null;
+      } else if (typeof serialNumber === 'string') {
+        updateData.serialNumber = serialNumber.trim() || null;
+      } else {
+        res.status(400).json({ message: 'Serial number must be a string or null' });
+        return;
+      }
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      res.status(400).json({ message: 'No valid fields provided to update' });
+      return;
+    }
+
     const updatedAsset = await prisma.asset.update({
       where: { id: assetId },
-      data: {
-        name,
-        status,
-        serialNumber,
-        category
-      }
+      data: updateData
     });
 
     res.json(updatedAsset);
