@@ -2,16 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-
-type AssetStatus = 'OPERATIONAL' | 'DEGRADED' | 'DOWN' | 'MAINTENANCE' | 'RETIRED';
-
-interface Asset {
-  id: string;
-  name: string;
-  status: AssetStatus;
-  serialNumber?: string | null;
-  category: string;
-}
+import type { Asset, AssetStatus, InfrastructureItem } from '../types/asset';
 
 const ASSET_STATUSES: AssetStatus[] = [
   'OPERATIONAL',
@@ -26,10 +17,16 @@ const FILTER_OPTIONS: Array<'ALL' | AssetStatus> = ['ALL', ...ASSET_STATUSES];
 export default function Dashboard() {
   const { user, logout } = useAuth();
   const [assets, setAssets] = useState<Asset[]>([]);
+  const [locations, setLocations] = useState<InfrastructureItem[]>([]);
+  const [departments, setDepartments] = useState<InfrastructureItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | AssetStatus>('ALL');
+  const [locationFilter, setLocationFilter] = useState('ALL');
+  const [departmentFilter, setDepartmentFilter] = useState('ALL');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
   const navigate = useNavigate();
 
   const canManageAssets = user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
@@ -37,10 +34,16 @@ export default function Dashboard() {
   const canViewTeam = user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
 
   useEffect(() => {
-    const fetchAssets = async () => {
+    const fetchDashboardData = async () => {
       try {
-        const response = await api.get('/assets');
-        setAssets(response.data);
+        const [assetsRes, locRes, deptRes] = await Promise.all([
+          api.get<Asset[]>('/assets'),
+          api.get<InfrastructureItem[]>('/locations'),
+          api.get<InfrastructureItem[]>('/departments'),
+        ]);
+        setAssets(assetsRes.data);
+        setLocations(locRes.data);
+        setDepartments(deptRes.data);
       } catch (err: any) {
         if (err.response?.status === 401) {
           logout();
@@ -53,7 +56,7 @@ export default function Dashboard() {
       }
     };
 
-    fetchAssets();
+    fetchDashboardData();
   }, [logout, navigate]);
 
   const handleDelete = async (assetId: string) => {
@@ -72,6 +75,25 @@ export default function Dashboard() {
     navigate('/login');
   };
 
+  const categories = Array.from(
+    new Set(assets.map((a) => a.category).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    statusFilter !== 'ALL' ||
+    locationFilter !== 'ALL' ||
+    departmentFilter !== 'ALL' ||
+    categoryFilter !== 'ALL';
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('ALL');
+    setLocationFilter('ALL');
+    setDepartmentFilter('ALL');
+    setCategoryFilter('ALL');
+  };
+
   // KPI calculations matching schema.prisma AssetStatus enum
   const totalCount = assets.length;
   const operationalCount = assets.filter((a) => a.status === 'OPERATIONAL').length;
@@ -80,17 +102,33 @@ export default function Dashboard() {
   const maintenanceCount = assets.filter((a) => a.status === 'MAINTENANCE').length;
   const retiredCount = assets.filter((a) => a.status === 'RETIRED').length;
 
-  // Combined search + status filter (null-safe on optional serialNumber)
+  // Combined search + status + location + department + category filter
   const filteredAssets = assets.filter((asset) => {
     const matchesStatus = statusFilter === 'ALL' || asset.status === statusFilter;
+    const matchesLocation =
+      locationFilter === 'ALL' ||
+      (locationFilter === 'UNASSIGNED' ? !asset.locationId : asset.locationId === locationFilter);
+    const matchesDepartment =
+      departmentFilter === 'ALL' ||
+      (departmentFilter === 'UNASSIGNED' ? !asset.departmentId : asset.departmentId === departmentFilter);
+    const matchesCategory = categoryFilter === 'ALL' || asset.category === categoryFilter;
+
     const query = searchQuery.trim().toLowerCase();
     const matchesSearch =
       !query ||
       asset.name.toLowerCase().includes(query) ||
       (asset.serialNumber?.toLowerCase().includes(query) ?? false) ||
-      (asset.category?.toLowerCase().includes(query) ?? false);
+      (asset.category?.toLowerCase().includes(query) ?? false) ||
+      (asset.manufacturer?.toLowerCase().includes(query) ?? false) ||
+      (asset.modelNumber?.toLowerCase().includes(query) ?? false);
 
-    return matchesStatus && matchesSearch;
+    return (
+      matchesStatus &&
+      matchesLocation &&
+      matchesDepartment &&
+      matchesCategory &&
+      matchesSearch
+    );
   });
 
   const getStatusBadgeStyle = (status: string) => {
@@ -126,6 +164,14 @@ export default function Dashboard() {
         </div>
 
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          {canManageAssets && (
+            <button
+              onClick={() => navigate('/infrastructure')}
+              style={{ padding: '8px 16px', backgroundColor: '#495057', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+            >
+              Locations & Depts
+            </button>
+          )}
           {canViewTeam && (
             <button
               onClick={() => navigate('/team')}
@@ -179,15 +225,67 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Search & Status Filter Bar */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', marginBottom: '24px' }}>
-        <input
-          type="text"
-          placeholder="Search by name, serial number, or category..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          style={{ flex: '1 1 280px', padding: '10px 12px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '14px' }}
-        />
+      {/* Search & Multi-Facet Filter Bar */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+          <input
+            type="text"
+            placeholder="Search by name, serial, category, manufacturer, or model..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{ flex: '2 1 260px', padding: '10px 12px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '14px' }}
+          />
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            style={{ flex: '1 1 150px', padding: '10px 12px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '14px' }}
+          >
+            <option value="ALL">All Categories</option>
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={locationFilter}
+            onChange={(e) => setLocationFilter(e.target.value)}
+            style={{ flex: '1 1 150px', padding: '10px 12px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '14px' }}
+          >
+            <option value="ALL">All Locations</option>
+            <option value="UNASSIGNED">Unassigned Location</option>
+            {locations.map((loc) => (
+              <option key={loc.id} value={loc.id}>
+                {loc.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={departmentFilter}
+            onChange={(e) => setDepartmentFilter(e.target.value)}
+            style={{ flex: '1 1 150px', padding: '10px 12px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '14px' }}
+          >
+            <option value="ALL">All Departments</option>
+            <option value="UNASSIGNED">Unassigned Dept</option>
+            {departments.map((dept) => (
+              <option key={dept.id} value={dept.id}>
+                {dept.name}
+              </option>
+            ))}
+          </select>
+
+          {hasActiveFilters && (
+            <button
+              onClick={clearFilters}
+              style={{ padding: '10px 14px', backgroundColor: '#6c757d', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '13px' }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           {FILTER_OPTIONS.map((status) => (
@@ -195,7 +293,7 @@ export default function Dashboard() {
               key={status}
               onClick={() => setStatusFilter(status)}
               style={{
-                padding: '8px 14px',
+                padding: '7px 14px',
                 borderRadius: '4px',
                 border: '1px solid #ccc',
                 cursor: 'pointer',
@@ -215,12 +313,12 @@ export default function Dashboard() {
       {loading && <p>Loading your equipment...</p>}
 
       {/* Asset Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '20px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: '20px' }}>
         {!loading && filteredAssets.length === 0 ? (
           <p style={{ color: '#666' }}>
             {assets.length === 0
               ? 'No assets found for your organization.'
-              : 'No assets match your current search or filter.'}
+              : 'No assets match your current search or filters.'}
           </p>
         ) : (
           filteredAssets.map((asset) => {
@@ -228,19 +326,24 @@ export default function Dashboard() {
             return (
               <div
                 key={asset.id}
-                style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.1)', display: 'flex', flexDirection: 'column' }}
+                style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column' }}
               >
                 <h3 style={{ margin: '0 0 8px 0', color: '#333' }}>{asset.name}</h3>
                 <p style={{ margin: '0 0 4px 0', fontSize: '14px', color: '#666' }}>
                   <strong>SN:</strong> {asset.serialNumber || 'N/A'}
                 </p>
-                {asset.category && (
-                  <p style={{ margin: '0 0 15px 0', fontSize: '13px', color: '#888' }}>
-                    <strong>Category:</strong> {asset.category}
+                <p style={{ margin: '0 0 4px 0', fontSize: '13px', color: '#777' }}>
+                  <strong>Category:</strong> {asset.category}
+                </p>
+                {(asset.location || asset.department) && (
+                  <p style={{ margin: '0 0 12px 0', fontSize: '12px', color: '#666' }}>
+                    {asset.location && <span><strong>Loc:</strong> {asset.location.name}</span>}
+                    {asset.location && asset.department && ' • '}
+                    {asset.department && <span><strong>Dept:</strong> {asset.department.name}</span>}
                   </p>
                 )}
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto', paddingTop: '8px' }}>
                   <span
                     style={{
                       padding: '4px 8px',
@@ -258,11 +361,11 @@ export default function Dashboard() {
                       onClick={() => navigate(`/assets/${asset.id}`, { state: { asset } })}
                       style={{ padding: '6px 12px', backgroundColor: '#17a2b8', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
                     >
-                      Logs
+                      Details
                     </button>
                     {canManageAssets && (
                       <button
-                        onClick={() => navigate('/edit-asset', { state: { asset } })}
+                        onClick={() => navigate(`/edit-asset/${asset.id}`)}
                         style={{ padding: '6px 12px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
                       >
                         Edit

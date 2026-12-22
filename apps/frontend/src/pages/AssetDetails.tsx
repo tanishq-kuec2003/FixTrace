@@ -1,18 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useLocation, useParams } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-
-type AssetStatus = 'OPERATIONAL' | 'DEGRADED' | 'DOWN' | 'MAINTENANCE' | 'RETIRED';
-
-interface Asset {
-  id: string;
-  name: string;
-  status: AssetStatus;
-  serialNumber?: string | null;
-  category: string;
-}
+import type { Asset } from '../types/asset';
 
 interface MaintenanceLog {
   id: string;
@@ -28,11 +20,18 @@ const LOG_STATUS_OPTIONS = [
   { value: 'COMPLETED', label: 'Completed' },
 ] as const;
 
+function formatDate(isoDate?: string | null): string {
+  if (!isoDate) return 'N/A';
+  return new Date(isoDate).toLocaleDateString();
+}
+
 export default function AssetDetails() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
+  const qrContainerRef = useRef<HTMLDivElement>(null);
+
   const initialAsset = (location.state as { asset?: Asset } | null)?.asset ?? null;
 
   const [asset, setAsset] = useState<Asset | null>(initialAsset);
@@ -40,6 +39,7 @@ export default function AssetDetails() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [formError, setFormError] = useState('');
+  const [copiedQr, setCopiedQr] = useState(false);
 
   // Form state for new log
   const [title, setTitle] = useState('');
@@ -47,6 +47,8 @@ export default function AssetDetails() {
   const [status, setStatus] = useState('OPEN');
   const [submitting, setSubmitting] = useState(false);
 
+  const canManageAssets =
+    user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
   const canWriteLogs =
     user?.orgRole === 'ADMIN' ||
     user?.orgRole === 'FACILITY_MANAGER' ||
@@ -66,8 +68,8 @@ export default function AssetDetails() {
       try {
         setLoadError('');
         const [assetResponse, logsResponse] = await Promise.all([
-          api.get(`/assets/${id}`),
-          api.get(`/maintenance/${id}`),
+          api.get<Asset>(`/assets/${id}`),
+          api.get<MaintenanceLog[]>(`/maintenance/${id}`),
         ]);
         if (!cancelled) {
           setAsset(assetResponse.data);
@@ -92,6 +94,37 @@ export default function AssetDetails() {
       cancelled = true;
     };
   }, [id, logout, navigate]);
+
+  const qrUrl = asset ? `${window.location.origin}/qr/${asset.qrCodeId}` : '';
+
+  const handleCopyQrLink = async () => {
+    if (!qrUrl) return;
+    try {
+      await navigator.clipboard.writeText(qrUrl);
+      setCopiedQr(true);
+      setTimeout(() => setCopiedQr(false), 2000);
+    } catch {
+      alert(`QR Link: ${qrUrl}`);
+    }
+  };
+
+  const handleDownloadQrSvg = () => {
+    if (!asset || !qrContainerRef.current) return;
+    const svgElement = qrContainerRef.current.querySelector('svg');
+    if (!svgElement) return;
+
+    const serializer = new XMLSerializer();
+    const svgSource = serializer.serializeToString(svgElement);
+    const blob = new Blob([svgSource], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `fixtrace-qr-${asset.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.svg`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const handleAddLog = async (e: FormEvent) => {
     e.preventDefault();
@@ -151,30 +184,104 @@ export default function AssetDetails() {
   };
 
   return (
-    <div style={{ padding: '40px', fontFamily: 'sans-serif', maxWidth: '900px', margin: '0 auto' }}>
-      <button
-        onClick={() => navigate('/dashboard')}
-        style={{ padding: '8px 14px', backgroundColor: '#6c757d', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', marginBottom: '20px' }}
-      >
-        ← Back to Dashboard
-      </button>
+    <div style={{ padding: '40px', fontFamily: 'sans-serif', maxWidth: '1000px', margin: '0 auto' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+        <button
+          onClick={() => navigate('/dashboard')}
+          style={{ padding: '8px 14px', backgroundColor: '#6c757d', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+        >
+          ← Back to Dashboard
+        </button>
+
+        {asset && canManageAssets && (
+          <button
+            onClick={() => navigate(`/edit-asset/${asset.id}`)}
+            style={{ padding: '8px 16px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+          >
+            Edit Equipment
+          </button>
+        )}
+      </div>
 
       {loadError && <p style={{ color: 'red', marginBottom: '20px' }}>{loadError}</p>}
 
       {asset && (
-        <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px', backgroundColor: '#f8f9fa' }}>
-          <h2 style={{ margin: '0 0 8px 0', color: '#333' }}>{asset.name}</h2>
-          <p style={{ margin: '0 0 5px 0', color: '#555' }}>
-            <strong>Serial Number:</strong> {asset.serialNumber || 'N/A'}
-          </p>
-          {asset.category && (
-            <p style={{ margin: '0 0 5px 0', color: '#555' }}>
-              <strong>Category:</strong> {asset.category}
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 230px', gap: '20px', marginBottom: '30px' }}>
+          {/* Asset Specifications Card */}
+          <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', backgroundColor: '#f8f9fa' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+              <h2 style={{ margin: 0, color: '#333' }}>{asset.name}</h2>
+              <span style={{ padding: '4px 10px', borderRadius: '4px', fontSize: '12px', fontWeight: 'bold', backgroundColor: '#e9ecef', color: '#333' }}>
+                {asset.status}
+              </span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px', fontSize: '14px', color: '#555' }}>
+              <div><strong>Category:</strong> {asset.category}</div>
+              <div><strong>Serial Number:</strong> {asset.serialNumber || 'N/A'}</div>
+              <div><strong>Manufacturer:</strong> {asset.manufacturer || 'N/A'}</div>
+              <div><strong>Model Number:</strong> {asset.modelNumber || 'N/A'}</div>
+              <div><strong>Location:</strong> {asset.location?.name || 'Unassigned'}</div>
+              <div><strong>Department:</strong> {asset.department?.name || 'Unassigned'}</div>
+              <div><strong>Purchase Date:</strong> {formatDate(asset.purchaseDate)}</div>
+              <div><strong>Warranty Expiry:</strong> {formatDate(asset.warrantyExpiry)}</div>
+            </div>
+          </div>
+
+          {/* QR Code Label Card */}
+          <div style={{ border: '1px solid #ddd', padding: '16px', borderRadius: '8px', backgroundColor: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#555' }}>Asset QR Label</div>
+            <div ref={qrContainerRef} style={{ padding: '8px', backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '4px' }}>
+              <QRCodeSVG value={qrUrl} size={132} level="M" />
+            </div>
+            <div style={{ display: 'flex', gap: '6px', width: '100%' }}>
+              <button
+                type="button"
+                onClick={handleCopyQrLink}
+                style={{ flex: 1, padding: '6px 8px', backgroundColor: '#0056b3', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+              >
+                {copiedQr ? 'Copied!' : 'Copy Link'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadQrSvg}
+                style={{ flex: 1, padding: '6px 8px', backgroundColor: '#343a40', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+              >
+                Download SVG
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Asset Lifecycle History Timeline */}
+      {asset && !loadError && (
+        <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
+          <h3 style={{ marginTop: 0 }}>Asset Lifecycle History</h3>
+          {!asset.history || asset.history.length === 0 ? (
+            <p style={{ color: '#666', fontSize: '14px', marginBottom: 0 }}>
+              No lifecycle events recorded yet. Status changes and relocations will appear here automatically.
             </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {asset.history.map((event) => (
+                <div
+                  key={event.id}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', padding: '10px 12px', backgroundColor: '#f8f9fa', borderRadius: '6px', fontSize: '13px' }}
+                >
+                  <div>
+                    <span style={{ display: 'inline-block', padding: '2px 6px', borderRadius: '4px', backgroundColor: '#dee2e6', fontWeight: 'bold', fontSize: '11px', marginRight: '8px' }}>
+                      {event.eventType}
+                    </span>
+                    <span style={{ color: '#333' }}>{event.description}</span>
+                  </div>
+                  <small style={{ color: '#777', whiteSpace: 'nowrap' }}>
+                    {new Date(event.timestamp).toLocaleString()}
+                  </small>
+                </div>
+              ))}
+            </div>
           )}
-          <p style={{ margin: '0', color: '#555' }}>
-            <strong>Status:</strong> {asset.status}
-          </p>
         </div>
       )}
 

@@ -8,6 +8,8 @@ import AddAsset from './pages/AddAsset';
 import EditAsset from './pages/EditAsset';
 import AssetDetails from './pages/AssetDetails';
 import Team from './pages/Team';
+import Infrastructure from './pages/Infrastructure';
+import QrRedirect from './pages/QrRedirect';
 
 function App() {
   return (
@@ -36,6 +38,15 @@ function App() {
           />
 
           <Route
+            path="/qr/:qrCodeId"
+            element={
+              <ProtectedRoute>
+                <QrRedirect />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
             path="/add-asset"
             element={
               <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
@@ -45,10 +56,19 @@ function App() {
           />
 
           <Route
-            path="/edit-asset"
+            path="/edit-asset/:id"
             element={
               <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
                 <EditAsset />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/infrastructure"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
+                <Infrastructure />
               </ProtectedRoute>
             }
           />
