@@ -1,31 +1,71 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
+import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
+import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import AddAsset from './pages/AddAsset';
 import EditAsset from './pages/EditAsset';
 import AssetDetails from './pages/AssetDetails';
-
-const Register = () => <div style={{ padding: '20px' }}><h2>Register Page</h2></div>;
+import Team from './pages/Team';
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-        
-        {/* Replace the placeholder with the real component */}
-        <Route path="/dashboard" element={<Dashboard />} />
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
 
-        <Route path="/assets/:id" element={<AssetDetails />} />
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <Dashboard />
+              </ProtectedRoute>
+            }
+          />
 
-        <Route path="/add-asset" element={<AddAsset />} />
+          <Route
+            path="/assets/:id"
+            element={
+              <ProtectedRoute>
+                <AssetDetails />
+              </ProtectedRoute>
+            }
+          />
 
-        <Route path="/edit-asset" element={<EditAsset />} />
-        
-        <Route path="/" element={<Navigate to="/login" replace />} />
-      </Routes>
-    </BrowserRouter>
+          <Route
+            path="/add-asset"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
+                <AddAsset />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/edit-asset"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
+                <EditAsset />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/team"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
+                <Team />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
 

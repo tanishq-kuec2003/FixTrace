@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 
 type AssetStatus = 'OPERATIONAL' | 'DEGRADED' | 'DOWN' | 'MAINTENANCE' | 'RETIRED';
 
@@ -23,12 +24,17 @@ const ASSET_STATUSES: AssetStatus[] = [
 const FILTER_OPTIONS: Array<'ALL' | AssetStatus> = ['ALL', ...ASSET_STATUSES];
 
 export default function Dashboard() {
+  const { user, logout } = useAuth();
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | AssetStatus>('ALL');
   const navigate = useNavigate();
+
+  const canManageAssets = user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
+  const canDeleteAssets = user?.orgRole === 'ADMIN';
+  const canViewTeam = user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
 
   useEffect(() => {
     const fetchAssets = async () => {
@@ -37,7 +43,7 @@ export default function Dashboard() {
         setAssets(response.data);
       } catch (err: any) {
         if (err.response?.status === 401) {
-          localStorage.removeItem('token');
+          logout();
           navigate('/login');
         } else {
           setError('Failed to load assets.');
@@ -48,21 +54,21 @@ export default function Dashboard() {
     };
 
     fetchAssets();
-  }, [navigate]);
+  }, [logout, navigate]);
 
   const handleDelete = async (assetId: string) => {
     if (!window.confirm('Are you sure you want to delete this equipment?')) return;
 
     try {
       await api.delete(`/assets/${assetId}`);
-      setAssets(assets.filter((asset) => asset.id !== assetId));
+      setAssets((prev) => prev.filter((asset) => asset.id !== assetId));
     } catch (err: any) {
-      alert('Failed to delete asset. Please try again.');
+      alert(err.response?.data?.message || 'Failed to delete asset. Please try again.');
     }
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('token');
+    logout();
     navigate('/login');
   };
 
@@ -106,15 +112,36 @@ export default function Dashboard() {
   return (
     <div style={{ padding: '40px', fontFamily: 'sans-serif', maxWidth: '1200px', margin: '0 auto' }}>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-        <h2 style={{ margin: 0 }}>Protected Assets Dashboard</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '24px' }}>
         <div>
-          <button
-            onClick={() => navigate('/add-asset')}
-            style={{ padding: '8px 16px', backgroundColor: '#0056b3', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', marginRight: '10px' }}
-          >
-            + Add Equipment
-          </button>
+          <h2 style={{ margin: '0 0 4px 0' }}>{user?.organizationName || 'FixTrace'} — Assets Dashboard</h2>
+          {user && (
+            <div style={{ fontSize: '13px', color: '#555' }}>
+              Signed in as <strong>{user.firstName} {user.lastName}</strong>{' '}
+              <span style={{ padding: '2px 8px', borderRadius: '4px', backgroundColor: '#e9ecef', fontWeight: 'bold', fontSize: '11px' }}>
+                {user.orgRole}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          {canViewTeam && (
+            <button
+              onClick={() => navigate('/team')}
+              style={{ padding: '8px 16px', backgroundColor: '#343a40', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+            >
+              Team
+            </button>
+          )}
+          {canManageAssets && (
+            <button
+              onClick={() => navigate('/add-asset')}
+              style={{ padding: '8px 16px', backgroundColor: '#0056b3', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+            >
+              + Add Equipment
+            </button>
+          )}
           <button
             onClick={handleLogout}
             style={{ padding: '8px 16px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
@@ -226,25 +253,29 @@ export default function Dashboard() {
                     {asset.status}
                   </span>
 
-                  <div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
                     <button
                       onClick={() => navigate(`/assets/${asset.id}`, { state: { asset } })}
-                      style={{ padding: '6px 12px', backgroundColor: '#17a2b8', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '8px' }}
+                      style={{ padding: '6px 12px', backgroundColor: '#17a2b8', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
                     >
                       Logs
                     </button>
-                    <button
-                      onClick={() => navigate('/edit-asset', { state: { asset } })}
-                      style={{ padding: '6px 12px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '8px' }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => handleDelete(asset.id)}
-                      style={{ padding: '6px 12px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
-                    >
-                      Delete
-                    </button>
+                    {canManageAssets && (
+                      <button
+                        onClick={() => navigate('/edit-asset', { state: { asset } })}
+                        style={{ padding: '6px 12px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+                      >
+                        Edit
+                      </button>
+                    )}
+                    {canDeleteAssets && (
+                      <button
+                        onClick={() => handleDelete(asset.id)}
+                        style={{ padding: '6px 12px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+                      >
+                        Delete
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

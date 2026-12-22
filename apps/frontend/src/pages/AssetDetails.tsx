@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
 import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import api from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 
 type AssetStatus = 'OPERATIONAL' | 'DEGRADED' | 'DOWN' | 'MAINTENANCE' | 'RETIRED';
 
@@ -30,6 +32,7 @@ export default function AssetDetails() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  const { user, logout } = useAuth();
   const initialAsset = (location.state as { asset?: Asset } | null)?.asset ?? null;
 
   const [asset, setAsset] = useState<Asset | null>(initialAsset);
@@ -43,6 +46,13 @@ export default function AssetDetails() {
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState('OPEN');
   const [submitting, setSubmitting] = useState(false);
+
+  const canWriteLogs =
+    user?.orgRole === 'ADMIN' ||
+    user?.orgRole === 'FACILITY_MANAGER' ||
+    user?.orgRole === 'TECHNICIAN';
+  const canDeleteLogs =
+    user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
 
   useEffect(() => {
     if (!id) {
@@ -66,7 +76,7 @@ export default function AssetDetails() {
       } catch (err: any) {
         if (cancelled) return;
         if (err.response?.status === 401) {
-          localStorage.removeItem('token');
+          logout();
           navigate('/login');
         } else {
           setLoadError(err.response?.data?.message || 'Failed to load asset details and logs.');
@@ -81,9 +91,9 @@ export default function AssetDetails() {
     return () => {
       cancelled = true;
     };
-  }, [id, navigate]);
+  }, [id, logout, navigate]);
 
-  const handleAddLog = async (e: React.FormEvent) => {
+  const handleAddLog = async (e: FormEvent) => {
     e.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
@@ -168,8 +178,8 @@ export default function AssetDetails() {
         </div>
       )}
 
-      {/* Hide log creation if asset failed to load */}
-      {asset && !loadError && (
+      {/* Only ADMIN, FACILITY_MANAGER, and TECHNICIAN can log maintenance */}
+      {asset && !loadError && canWriteLogs && (
         <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
           <h3 style={{ marginTop: 0 }}>Log Maintenance / Inspection</h3>
           {formError && <p style={{ color: 'red' }}>{formError}</p>}
@@ -239,30 +249,47 @@ export default function AssetDetails() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '10px' }}>
                     <strong style={{ fontSize: '16px', color: '#333' }}>{log.title}</strong>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <select
-                        value={log.status}
-                        onChange={(e) => handleStatusChange(log.id, e.target.value)}
-                        style={{
-                          padding: '4px 8px',
-                          borderRadius: '4px',
-                          fontSize: '12px',
-                          fontWeight: 'bold',
-                          border: '1px solid #ccc',
-                          ...getLogStatusStyle(log.status),
-                        }}
-                      >
-                        {LOG_STATUS_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        onClick={() => handleDeleteLog(log.id)}
-                        style={{ padding: '4px 10px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
-                      >
-                        Delete
-                      </button>
+                      {canWriteLogs ? (
+                        <select
+                          value={log.status}
+                          onChange={(e) => handleStatusChange(log.id, e.target.value)}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '4px',
+                            fontSize: '12px',
+                            fontWeight: 'bold',
+                            border: '1px solid #ccc',
+                            ...getLogStatusStyle(log.status),
+                          }}
+                        >
+                          {LOG_STATUS_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '4px',
+                            fontSize: '12px',
+                            fontWeight: 'bold',
+                            ...getLogStatusStyle(log.status),
+                          }}
+                        >
+                          {log.status}
+                        </span>
+                      )}
+
+                      {canDeleteLogs && (
+                        <button
+                          onClick={() => handleDeleteLog(log.id)}
+                          style={{ padding: '4px 10px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </div>
                   {log.notes && <p style={{ margin: '0 0 8px 0', color: '#555', fontSize: '14px' }}>{log.notes}</p>}
