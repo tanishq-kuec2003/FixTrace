@@ -12,27 +12,31 @@ const departmentSchema = z.object({
 
 router.use(requireAuth);
 
-// GET /api/departments - List all departments for the organization
-router.get('/', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const organizationId = req.user!.organizationId;
+// GET /api/departments - List all departments for the organization (staff only)
+router.get(
+  '/',
+  requireRole(OrgRole.ADMIN, OrgRole.FACILITY_MANAGER, OrgRole.TECHNICIAN, OrgRole.VIEWER),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const organizationId = req.user!.organizationId;
 
-    const departments = await prisma.department.findMany({
-      where: { organizationId },
-      orderBy: { name: 'asc' },
-      include: {
-        _count: {
-          select: { assets: true },
+      const departments = await prisma.department.findMany({
+        where: { organizationId },
+        orderBy: { name: 'asc' },
+        include: {
+          _count: {
+            select: { assets: true },
+          },
         },
-      },
-    });
+      });
 
-    res.json(departments);
-  } catch (error) {
-    console.error('Error fetching departments:', error);
-    res.status(500).json({ message: 'Failed to fetch departments' });
+      res.json(departments);
+    } catch (error) {
+      console.error('Error fetching departments:', error);
+      res.status(500).json({ message: 'Failed to fetch departments' });
+    }
   }
-});
+);
 
 // POST /api/departments - Create a new department
 router.post(

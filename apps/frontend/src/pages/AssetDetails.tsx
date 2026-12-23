@@ -4,7 +4,13 @@ import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import type { Asset } from '../types/asset';
+import type { Asset, AssetStatus, InfrastructureItem } from '../types/asset';
+import {
+  formatUserName,
+  getPriorityStyle,
+  getWorkOrderStatusStyle,
+} from '../types/workOrder';
+import type { WorkOrder } from '../types/workOrder';
 
 interface MaintenanceLog {
   id: string;
@@ -35,18 +41,31 @@ export default function AssetDetails() {
   const initialAsset = (location.state as { asset?: Asset } | null)?.asset ?? null;
 
   const [asset, setAsset] = useState<Asset | null>(initialAsset);
+  const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
   const [logs, setLogs] = useState<MaintenanceLog[]>([]);
+  const [locations, setLocations] = useState<InfrastructureItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [formError, setFormError] = useState('');
   const [copiedQr, setCopiedQr] = useState(false);
 
-  // Form state for new log
+  // Worker field update state
+  const [fieldStatus, setFieldStatus] = useState<AssetStatus>(
+    initialAsset?.status ?? 'OPERATIONAL'
+  );
+  const [fieldLocationId, setFieldLocationId] = useState(initialAsset?.locationId || '');
+  const [inspectionNote, setInspectionNote] = useState('');
+  const [savingField, setSavingField] = useState(false);
+  const [fieldMessage, setFieldMessage] = useState('');
+  const [fieldError, setFieldError] = useState('');
+
+  // Form state for legacy log
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState('OPEN');
   const [submitting, setSubmitting] = useState(false);
 
+  const isTechnician = user?.orgRole === 'TECHNICIAN';
   const canManageAssets =
     user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
   const canWriteLogs =
@@ -64,16 +83,24 @@ export default function AssetDetails() {
 
     let cancelled = false;
 
-    const fetchAssetAndLogs = async () => {
+    const fetchAssetData = async () => {
       try {
         setLoadError('');
-        const [assetResponse, logsResponse] = await Promise.all([
-          api.get<Asset>(`/assets/${id}`),
-          api.get<MaintenanceLog[]>(`/maintenance/${id}`),
-        ]);
+        const [assetResponse, workOrdersResponse, logsResponse, locResponse] =
+          await Promise.all([
+            api.get<Asset>(`/assets/${id}`),
+            api.get<WorkOrder[]>('/work-orders', { params: { assetId: id } }),
+            api.get<MaintenanceLog[]>(`/maintenance/${id}`),
+            api.get<InfrastructureItem[]>('/locations'),
+          ]);
+
         if (!cancelled) {
           setAsset(assetResponse.data);
+          setFieldStatus(assetResponse.data.status);
+          setFieldLocationId(assetResponse.data.locationId || '');
+          setWorkOrders(workOrdersResponse.data);
           setLogs(logsResponse.data);
+          setLocations(locResponse.data);
         }
       } catch (err: any) {
         if (cancelled) return;
@@ -81,21 +108,21 @@ export default function AssetDetails() {
           logout();
           navigate('/login');
         } else {
-          setLoadError(err.response?.data?.message || 'Failed to load asset details and logs.');
+          setLoadError(err.response?.data?.message || 'Failed to load asset details.');
         }
       } finally {
         if (!cancelled) setLoading(false);
       }
     };
 
-    fetchAssetAndLogs();
+    fetchAssetData();
 
     return () => {
       cancelled = true;
     };
   }, [id, logout, navigate]);
 
-  const qrUrl = asset ? `${window.location.origin}/qr/${asset.qrCodeId}` : '';
+  const qrUrl = asset ? `${window.location.origin}/report/${asset.qrCodeId}` : '';
 
   const handleCopyQrLink = async () => {
     if (!qrUrl) return;
@@ -124,6 +151,52 @@ export default function AssetDetails() {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  };
+
+  const handleFieldUpdate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!asset) return;
+
+    setFieldError('');
+    setFieldMessage('');
+
+    const payload: {
+      status?: 'OPERATIONAL' | 'DEGRADED' | 'DOWN' | 'MAINTENANCE';
+      locationId?: string | null;
+      inspectionNote?: string | null;
+    } = {};
+
+    if (fieldStatus !== asset.status && fieldStatus !== 'RETIRED') {
+      payload.status = fieldStatus;
+    }
+
+    const currentLoc = asset.locationId || '';
+    if (fieldLocationId !== currentLoc) {
+      payload.locationId = fieldLocationId || null;
+    }
+
+    if (inspectionNote.trim()) {
+      payload.inspectionNote = inspectionNote.trim();
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setFieldError('Change the status, location, or add an inspection note before saving.');
+      return;
+    }
+
+    setSavingField(true);
+    try {
+      const res = await api.patch<Asset>(`/assets/${asset.id}/field-update`, payload);
+      setAsset(res.data);
+      setFieldStatus(res.data.status);
+      setFieldLocationId(res.data.locationId || '');
+      setInspectionNote('');
+      setFieldMessage('Field update saved and logged in Asset Lifecycle History.');
+    } catch (err: any) {
+      setFieldError(err.response?.data?.message || 'Failed to save field update.');
+    } finally {
+      setSavingField(false);
+    }
   };
 
   const handleAddLog = async (e: FormEvent) => {
@@ -185,21 +258,33 @@ export default function AssetDetails() {
 
   return (
     <div style={{ padding: '40px', fontFamily: 'sans-serif', maxWidth: '1000px', margin: '0 auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '20px' }}>
         <button
-          onClick={() => navigate('/dashboard')}
+          onClick={() => navigate(isTechnician ? '/worker' : '/dashboard')}
           style={{ padding: '8px 14px', backgroundColor: '#6c757d', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
         >
-          ← Back to Dashboard
+          {isTechnician ? '← My Work Queue' : '← Back to Dashboard'}
         </button>
 
-        {asset && canManageAssets && (
-          <button
-            onClick={() => navigate(`/edit-asset/${asset.id}`)}
-            style={{ padding: '8px 16px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-          >
-            Edit Equipment
-          </button>
+        {asset && (
+          <div style={{ display: 'flex', gap: '10px' }}>
+            {asset.status !== 'RETIRED' && (
+              <button
+                onClick={() => navigate(`/work-orders/new?assetId=${asset.id}`)}
+                style={{ padding: '8px 16px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+              >
+                + Report Fault
+              </button>
+            )}
+            {canManageAssets && (
+              <button
+                onClick={() => navigate(`/edit-asset/${asset.id}`)}
+                style={{ padding: '8px 16px', backgroundColor: '#ffc107', color: '#333', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+              >
+                Edit Equipment
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -234,6 +319,9 @@ export default function AssetDetails() {
             <div ref={qrContainerRef} style={{ padding: '8px', backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '4px' }}>
               <QRCodeSVG value={qrUrl} size={132} level="M" />
             </div>
+            <div style={{ fontSize: '11px', color: '#777', textAlign: 'center' }}>
+              Opens public fault report (OTP) or staff details
+            </div>
             <div style={{ display: 'flex', gap: '6px', width: '100%' }}>
               <button
                 type="button"
@@ -254,13 +342,147 @@ export default function AssetDetails() {
         </div>
       )}
 
+      {/* Field Status & Inspection Update Card (Technicians & Managers) */}
+      {asset && !loadError && canWriteLogs && (!isTechnician || asset.status !== 'RETIRED') && (
+        <div style={{ border: '1px solid #b6d4fe', backgroundColor: '#f8fbff', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
+          <h3 style={{ marginTop: 0 }}>Field Status & Inspection Update</h3>
+          {fieldError && <p style={{ color: '#dc3545', fontSize: '13px' }}>{fieldError}</p>}
+          {fieldMessage && <p style={{ color: '#155724', fontSize: '13px' }}>{fieldMessage}</p>}
+
+          <form onSubmit={handleFieldUpdate} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', fontSize: '13px', marginBottom: '4px' }}>
+                  Operational Status
+                </label>
+                <select
+                  value={fieldStatus}
+                  onChange={(e) => setFieldStatus(e.target.value as AssetStatus)}
+                  style={{ width: '100%', padding: '9px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box' }}
+                >
+                  {asset.status === 'RETIRED' && (
+                    <option value="RETIRED" disabled>
+                      Retired (select status to reactivate)
+                    </option>
+                  )}
+                  <option value="OPERATIONAL">Operational</option>
+                  <option value="DEGRADED">Degraded</option>
+                  <option value="DOWN">Down</option>
+                  <option value="MAINTENANCE">Maintenance</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', fontSize: '13px', marginBottom: '4px' }}>
+                  Current Location
+                </label>
+                <select
+                  value={fieldLocationId}
+                  onChange={(e) => setFieldLocationId(e.target.value)}
+                  style={{ width: '100%', padding: '9px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box' }}
+                >
+                  <option value="">Unassigned</option>
+                  {locations.map((loc) => (
+                    <option key={loc.id} value={loc.id}>
+                      {loc.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontWeight: 'bold', fontSize: '13px', marginBottom: '4px' }}>
+                Inspection Note (optional)
+              </label>
+              <input
+                type="text"
+                value={inspectionNote}
+                onChange={(e) => setInspectionNote(e.target.value)}
+                placeholder="e.g., Pressure checked at 4.2 bar; minor dust cleaned"
+                style={{ width: '100%', padding: '9px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingField}
+              style={{ padding: '9px 16px', backgroundColor: '#0d6efd', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', alignSelf: 'flex-start' }}
+            >
+              {savingField ? 'Saving...' : 'Save Field Update'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Asset Work Orders Panel */}
+      {asset && !loadError && (
+        <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <h3 style={{ margin: 0 }}>Work Orders ({workOrders.length})</h3>
+            <button
+              onClick={() => navigate('/work-orders')}
+              style={{ padding: '5px 10px', backgroundColor: '#e9ecef', color: '#333', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+            >
+              View All Queue →
+            </button>
+          </div>
+
+          {loading ? (
+            <p>Loading work orders...</p>
+          ) : workOrders.length === 0 ? (
+            <p style={{ color: '#666', fontSize: '14px', marginBottom: 0 }}>
+              No work orders reported for this asset yet.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {workOrders.map((wo) => (
+                <div
+                  key={wo.id}
+                  onClick={() => navigate(`/work-orders/${wo.id}`)}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '8px',
+                    padding: '12px',
+                    border: '1px solid #eee',
+                    borderRadius: '6px',
+                    backgroundColor: '#f8f9fa',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#222' }}>
+                      {wo.title}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#666' }}>
+                      Assigned: {formatUserName(wo.assignedTechnician)} • {new Date(wo.createdAt).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', ...getPriorityStyle(wo.priority) }}>
+                      {wo.priority}
+                    </span>
+                    <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', ...getWorkOrderStatusStyle(wo.status) }}>
+                      {wo.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Asset Lifecycle History Timeline */}
       {asset && !loadError && (
         <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
           <h3 style={{ marginTop: 0 }}>Asset Lifecycle History</h3>
           {!asset.history || asset.history.length === 0 ? (
             <p style={{ color: '#666', fontSize: '14px', marginBottom: 0 }}>
-              No lifecycle events recorded yet. Status changes and relocations will appear here automatically.
+              No lifecycle events recorded yet. Status changes, repairs, and relocations will appear here automatically.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -285,10 +507,10 @@ export default function AssetDetails() {
         </div>
       )}
 
-      {/* Only ADMIN, FACILITY_MANAGER, and TECHNICIAN can log maintenance */}
+      {/* Legacy quick notes form (kept until MaintenanceLog retirement) */}
       {asset && !loadError && canWriteLogs && (
         <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
-          <h3 style={{ marginTop: 0 }}>Log Maintenance / Inspection</h3>
+          <h3 style={{ marginTop: 0 }}>Quick Maintenance Note (Legacy)</h3>
           {formError && <p style={{ color: 'red' }}>{formError}</p>}
 
           <form onSubmit={handleAddLog} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -341,14 +563,14 @@ export default function AssetDetails() {
         </div>
       )}
 
-      {/* Maintenance History List */}
+      {/* Legacy Maintenance History List */}
       {asset && !loadError && (
         <>
-          <h3>Maintenance History</h3>
+          <h3>Maintenance History (Legacy)</h3>
           {loading ? (
             <p>Loading logs...</p>
           ) : logs.length === 0 ? (
-            <p style={{ color: '#666' }}>No maintenance logs recorded for this asset yet.</p>
+            <p style={{ color: '#666' }}>No legacy maintenance logs recorded for this asset yet.</p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {logs.map((log) => (

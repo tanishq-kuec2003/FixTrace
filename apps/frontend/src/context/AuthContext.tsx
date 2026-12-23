@@ -2,28 +2,56 @@ import { createContext, useContext, useEffect, useState, useCallback } from 'rea
 import type { ReactNode } from 'react';
 import api from '../lib/api';
 
-export type OrgRole = 'ADMIN' | 'FACILITY_MANAGER' | 'TECHNICIAN' | 'VIEWER';
+export type OrgRole =
+  | 'ADMIN'
+  | 'FACILITY_MANAGER'
+  | 'TECHNICIAN'
+  | 'VIEWER'
+  | 'TENANT';
+
+export interface UserStats {
+  assignedActiveCount: number;
+  completedByMeCount: number;
+  reportedByMeCount: number;
+}
 
 export interface AuthUser {
   id: string;
   firstName: string;
   lastName: string;
-  email: string;
+  email: string | null;
+  phone: string | null;
+  phoneVerifiedAt: string | null;
   globalRole: 'SUPER_ADMIN' | 'USER';
   organizationId: string;
   organizationName: string;
   orgRole: OrgRole;
+  stats: UserStats;
 }
 
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
-  login: (token: string) => Promise<void>;
+  login: (token: string) => Promise<AuthUser | null>;
   logout: () => void;
-  refreshUser: () => Promise<void>;
+  refreshUser: () => Promise<AuthUser | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+export function getRoleHome(role: OrgRole): string {
+  switch (role) {
+    case 'TENANT':
+      return '/tenant';
+    case 'TECHNICIAN':
+      return '/worker';
+    case 'ADMIN':
+    case 'FACILITY_MANAGER':
+    case 'VIEWER':
+    default:
+      return '/dashboard';
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -34,34 +62,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  const refreshUser = useCallback(async () => {
+  const refreshUser = useCallback(async (): Promise<AuthUser | null> => {
     const token = localStorage.getItem('token');
     if (!token) {
       setUser(null);
       setLoading(false);
-      return;
+      return null;
     }
 
     try {
       const response = await api.get('/users/me');
       const data = response.data;
       const activeMembership = data.organizationMembers?.find(
-        (m: any) => m.organizationId === data.activeOrganizationId
+        (m: { organizationId: string; organization?: { name?: string } }) =>
+          m.organizationId === data.activeOrganizationId
       );
 
-      setUser({
+      const authUser: AuthUser = {
         id: data.id,
         firstName: data.firstName,
         lastName: data.lastName,
-        email: data.email,
+        email: data.email ?? null,
+        phone: data.phone ?? null,
+        phoneVerifiedAt: data.phoneVerifiedAt ?? null,
         globalRole: data.globalRole,
         organizationId: data.activeOrganizationId,
         organizationName: activeMembership?.organization?.name || 'Organization',
         orgRole: data.activeOrgRole,
-      });
+        stats: data.stats || {
+          assignedActiveCount: 0,
+          completedByMeCount: 0,
+          reportedByMeCount: 0,
+        },
+      };
+
+      setUser(authUser);
+      return authUser;
     } catch {
       localStorage.removeItem('token');
       setUser(null);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -72,10 +112,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshUser]);
 
   const login = useCallback(
-    async (token: string) => {
+    async (token: string): Promise<AuthUser | null> => {
       localStorage.setItem('token', token);
       setLoading(true);
-      await refreshUser();
+      return refreshUser();
     },
     [refreshUser]
   );

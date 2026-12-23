@@ -27,6 +27,8 @@ export default function Dashboard() {
   const [locationFilter, setLocationFilter] = useState('ALL');
   const [departmentFilter, setDepartmentFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [openTriageCount, setOpenTriageCount] = useState(0);
+  const [underReviewCount, setUnderReviewCount] = useState(0);
   const navigate = useNavigate();
 
   const canManageAssets = user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
@@ -44,6 +46,16 @@ export default function Dashboard() {
         setAssets(assetsRes.data);
         setLocations(locRes.data);
         setDepartments(deptRes.data);
+
+        if (canManageAssets) {
+          try {
+            const woRes = await api.get<Array<{ status: string }>>('/work-orders');
+            setOpenTriageCount(woRes.data.filter((w) => w.status === 'OPEN').length);
+            setUnderReviewCount(woRes.data.filter((w) => w.status === 'UNDER_REVIEW').length);
+          } catch {
+            // Non-blocking: keep asset dashboard usable if work-orders summary fails
+          }
+        }
       } catch (err: any) {
         if (err.response?.status === 401) {
           logout();
@@ -57,7 +69,7 @@ export default function Dashboard() {
     };
 
     fetchDashboardData();
-  }, [logout, navigate]);
+  }, [logout, navigate, canManageAssets]);
 
   const handleDelete = async (assetId: string) => {
     if (!window.confirm('Are you sure you want to delete this equipment?')) return;
@@ -164,6 +176,20 @@ export default function Dashboard() {
         </div>
 
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          {user?.orgRole === 'TECHNICIAN' && (
+            <button
+              onClick={() => navigate('/worker')}
+              style={{ padding: '8px 16px', backgroundColor: '#198754', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+            >
+              My Work Queue
+            </button>
+          )}
+          <button
+            onClick={() => navigate('/work-orders')}
+            style={{ padding: '8px 16px', backgroundColor: '#17a2b8', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+          >
+            Work Orders
+          </button>
           {canManageAssets && (
             <button
               onClick={() => navigate('/infrastructure')}
@@ -189,6 +215,12 @@ export default function Dashboard() {
             </button>
           )}
           <button
+            onClick={() => navigate('/profile')}
+            style={{ padding: '8px 16px', backgroundColor: '#6c757d', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+          >
+            Profile
+          </button>
+          <button
             onClick={handleLogout}
             style={{ padding: '8px 16px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
           >
@@ -196,6 +228,36 @@ export default function Dashboard() {
           </button>
         </div>
       </div>
+
+      {/* Incoming Fault Triage Alert (Managers & Admins) */}
+      {canManageAssets && (openTriageCount > 0 || underReviewCount > 0) && (
+        <div
+          style={{
+            backgroundColor: '#fff3cd',
+            border: '1px solid #ffeeba',
+            color: '#856404',
+            padding: '12px 18px',
+            borderRadius: '8px',
+            marginBottom: '20px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '10px',
+          }}
+        >
+          <span style={{ fontSize: '14px' }}>
+            <strong>Attention:</strong> {openTriageCount} new fault report(s) waiting for triage
+            {underReviewCount > 0 && ` and ${underReviewCount} under review / declined by technician`}.
+          </span>
+          <button
+            onClick={() => navigate('/work-orders')}
+            style={{ padding: '7px 14px', backgroundColor: '#856404', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '13px', fontWeight: 'bold' }}
+          >
+            Review & Assign →
+          </button>
+        </div>
+      )}
 
       {/* KPI Summary Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '16px', marginBottom: '24px' }}>

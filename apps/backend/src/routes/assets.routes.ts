@@ -8,6 +8,20 @@ const router = Router();
 
 const VALID_ASSET_STATUSES = new Set<string>(Object.values(AssetStatus));
 
+const STAFF_ROLES: OrgRole[] = [
+  OrgRole.ADMIN,
+  OrgRole.FACILITY_MANAGER,
+  OrgRole.TECHNICIAN,
+  OrgRole.VIEWER,
+];
+
+const WORKER_ALLOWED_ASSET_STATUSES = [
+  AssetStatus.OPERATIONAL,
+  AssetStatus.DEGRADED,
+  AssetStatus.DOWN,
+  AssetStatus.MAINTENANCE,
+] as const;
+
 const optionalNullableString = z
   .union([z.string(), z.null()])
   .optional()
@@ -58,6 +72,12 @@ const updateAssetSchema = z.object({
   warrantyExpiry: optionalNullableDate,
   locationId: optionalNullableString,
   departmentId: optionalNullableString,
+});
+
+const fieldUpdateSchema = z.object({
+  status: z.enum(WORKER_ALLOWED_ASSET_STATUSES).optional(),
+  locationId: optionalNullableString,
+  inspectionNote: optionalNullableString,
 });
 
 const assetRelationsInclude = {
@@ -162,8 +182,8 @@ router.post(
   }
 );
 
-// GET /api/assets - List equipment with optional query filters
-router.get('/', async (req: Request, res: Response): Promise<void> => {
+// GET /api/assets - List equipment with optional query filters (staff only)
+router.get('/', requireRole(...STAFF_ROLES), async (req: Request, res: Response): Promise<void> => {
   try {
     const organizationId = req.user!.organizationId;
     const where: Prisma.AssetWhereInput = { organizationId };
@@ -214,51 +234,59 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// GET /api/assets/qr/:qrCodeId - Resolve an asset by its QR code ID (must be before /:id)
-router.get('/qr/:qrCodeId', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { qrCodeId } = req.params;
-    const organizationId = req.user!.organizationId;
+// GET /api/assets/qr/:qrCodeId - Resolve an asset by its QR code ID (staff only, must be before /:id)
+router.get(
+  '/qr/:qrCodeId',
+  requireRole(...STAFF_ROLES),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const { qrCodeId } = req.params;
+      const organizationId = req.user!.organizationId;
 
-    const asset = await prisma.asset.findFirst({
-      where: { qrCodeId, organizationId },
-      include: assetDetailInclude,
-    });
+      const asset = await prisma.asset.findFirst({
+        where: { qrCodeId, organizationId },
+        include: assetDetailInclude,
+      });
 
-    if (!asset) {
-      res.status(404).json({ message: 'Asset not found for this QR code' });
-      return;
+      if (!asset) {
+        res.status(404).json({ message: 'Asset not found for this QR code' });
+        return;
+      }
+
+      res.json(asset);
+    } catch (error) {
+      console.error('Error resolving asset QR code:', error);
+      res.status(500).json({ message: 'Failed to resolve asset QR code' });
     }
-
-    res.json(asset);
-  } catch (error) {
-    console.error('Error resolving asset QR code:', error);
-    res.status(500).json({ message: 'Failed to resolve asset QR code' });
   }
-});
+);
 
-// GET /api/assets/:id - Fetch a single asset with location, department, and history
-router.get('/:id', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const assetId = req.params.id;
-    const organizationId = req.user!.organizationId;
+// GET /api/assets/:id - Fetch a single asset with location, department, and history (staff only)
+router.get(
+  '/:id',
+  requireRole(...STAFF_ROLES),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const assetId = req.params.id;
+      const organizationId = req.user!.organizationId;
 
-    const asset = await prisma.asset.findFirst({
-      where: { id: assetId, organizationId },
-      include: assetDetailInclude,
-    });
+      const asset = await prisma.asset.findFirst({
+        where: { id: assetId, organizationId },
+        include: assetDetailInclude,
+      });
 
-    if (!asset) {
-      res.status(404).json({ message: 'Asset not found or unauthorized' });
-      return;
+      if (!asset) {
+        res.status(404).json({ message: 'Asset not found or unauthorized' });
+        return;
+      }
+
+      res.json(asset);
+    } catch (error) {
+      console.error('Error fetching asset:', error);
+      res.status(500).json({ message: 'Failed to fetch asset' });
     }
-
-    res.json(asset);
-  } catch (error) {
-    console.error('Error fetching asset:', error);
-    res.status(500).json({ message: 'Failed to fetch asset' });
   }
-});
+);
 
 // PUT /api/assets/:id - Update an asset + log STATUS_CHANGE / RETIREMENT / RELOCATION history
 router.put(
@@ -385,6 +413,132 @@ router.put(
       res.json(updatedAsset);
     } catch (error) {
       console.error('Error updating asset:', error);
+      res.status(500).json({ message: 'Failed to update asset' });
+    }
+  }
+);
+
+// PATCH /api/assets/:id/field-update - Technicians & managers update status, location, or log inspection
+router.patch(
+  '/:id/field-update',
+  requireRole(OrgRole.ADMIN, OrgRole.FACILITY_MANAGER, OrgRole.TECHNICIAN),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const parsed = fieldUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          message: parsed.error.issues[0]?.message || 'Invalid field update data',
+        });
+        return;
+      }
+
+      const { status, locationId, inspectionNote } = parsed.data;
+      if (status === undefined && locationId === undefined && !inspectionNote) {
+        res.status(400).json({
+          message: 'Provide a status change, location update, or inspection note',
+        });
+        return;
+      }
+
+      const assetId = req.params.id;
+      const organizationId = req.user!.organizationId;
+
+      const existingAsset = await prisma.asset.findFirst({
+        where: { id: assetId, organizationId },
+        include: assetRelationsInclude,
+      });
+
+      if (!existingAsset) {
+        res.status(404).json({ message: 'Asset not found or unauthorized' });
+        return;
+      }
+
+      if (existingAsset.status === AssetStatus.RETIRED && req.user!.orgRole === OrgRole.TECHNICIAN) {
+        res.status(403).json({ message: 'Technicians cannot modify a RETIRED asset' });
+        return;
+      }
+
+      let newLocationName: string | null = existingAsset.location?.name ?? null;
+      if (locationId !== undefined) {
+        if (locationId !== null) {
+          const location = await prisma.location.findFirst({
+            where: { id: locationId, organizationId },
+          });
+          if (!location) {
+            res.status(400).json({ message: 'Selected location does not exist in your organization' });
+            return;
+          }
+          newLocationName = location.name;
+        } else {
+          newLocationName = null;
+        }
+      }
+
+      const updatedAsset = await prisma.$transaction(async (tx) => {
+        if (status !== undefined || locationId !== undefined) {
+          await tx.asset.update({
+            where: { id: assetId },
+            data: {
+              ...(status !== undefined ? { status } : {}),
+              ...(locationId !== undefined ? { locationId } : {}),
+            },
+          });
+        }
+
+        const historyEntries: Prisma.AssetHistoryCreateManyInput[] = [];
+
+        if (status !== undefined && status !== existingAsset.status) {
+          historyEntries.push({
+            assetId,
+            eventType: AssetEventType.STATUS_CHANGE,
+            description: `Field update: status changed from ${existingAsset.status} to ${status}${inspectionNote ? ` — ${inspectionNote}` : ''}`,
+            metadata: {
+              oldStatus: existingAsset.status,
+              newStatus: status,
+              updatedByUserId: req.user!.userId,
+              role: req.user!.orgRole,
+            },
+          });
+        }
+
+        if (locationId !== undefined && locationId !== existingAsset.locationId) {
+          historyEntries.push({
+            assetId,
+            eventType: AssetEventType.RELOCATION,
+            description: `Relocated from ${existingAsset.location?.name || 'Unassigned'} to ${newLocationName || 'Unassigned'}`,
+            metadata: {
+              oldLocationId: existingAsset.locationId,
+              newLocationId: locationId,
+              updatedByUserId: req.user!.userId,
+            },
+          });
+        }
+
+        if (inspectionNote && (status === undefined || status === existingAsset.status)) {
+          historyEntries.push({
+            assetId,
+            eventType: AssetEventType.INSPECTION,
+            description: inspectionNote,
+            metadata: {
+              loggedByUserId: req.user!.userId,
+              role: req.user!.orgRole,
+            },
+          });
+        }
+
+        if (historyEntries.length > 0) {
+          await tx.assetHistory.createMany({ data: historyEntries });
+        }
+
+        return tx.asset.findUniqueOrThrow({
+          where: { id: assetId },
+          include: assetDetailInclude,
+        });
+      });
+
+      res.json(updatedAsset);
+    } catch (error) {
+      console.error('Error performing asset field update:', error);
       res.status(500).json({ message: 'Failed to update asset' });
     }
   }

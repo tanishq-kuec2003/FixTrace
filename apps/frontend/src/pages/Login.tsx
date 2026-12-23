@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, Link, Navigate, useLocation } from 'react-router-dom';
 import api from '../lib/api';
-import { useAuth } from '../context/AuthContext';
+import { getRoleHome, useAuth } from '../context/AuthContext';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -14,10 +14,10 @@ export default function Login() {
   const location = useLocation();
   const { user, login } = useAuth();
 
-  const redirectTo = (location.state as { from?: string } | null)?.from || '/dashboard';
+  const requestedFrom = (location.state as { from?: string } | null)?.from;
 
   if (user) {
-    return <Navigate to={redirectTo} replace />;
+    return <Navigate to={requestedFrom || getRoleHome(user.orgRole)} replace />;
   }
 
   const handleLogin = async (e: FormEvent) => {
@@ -31,8 +31,9 @@ export default function Login() {
         password,
       });
 
-      await login(response.data.token);
-      navigate(redirectTo, { replace: true });
+      const loggedInUser = await login(response.data.token);
+      const fallbackHome = loggedInUser ? getRoleHome(loggedInUser.orgRole) : '/dashboard';
+      navigate(requestedFrom || fallbackHome, { replace: true });
     } catch (err: any) {
       setError(err.response?.data?.message || 'Login failed. Please check your credentials.');
       setLoading(false);
@@ -40,8 +41,11 @@ export default function Login() {
   };
 
   return (
-    <div style={{ maxWidth: '400px', margin: '100px auto', padding: '30px', border: '1px solid #ddd', borderRadius: '8px', fontFamily: 'sans-serif' }}>
-      <h2 style={{ textAlign: 'center', marginBottom: '20px' }}>Sign in to FixTrace</h2>
+    <div style={{ maxWidth: '400px', margin: '80px auto', padding: '30px', border: '1px solid #ddd', borderRadius: '8px', fontFamily: 'sans-serif' }}>
+      <h2 style={{ textAlign: 'center', margin: '0 0 6px 0' }}>Sign in to FixTrace</h2>
+      <p style={{ textAlign: 'center', fontSize: '13px', color: '#666', margin: '0 0 20px 0' }}>
+        Manager, Technician & Staff Portal
+      </p>
 
       {error && (
         <div style={{ backgroundColor: '#ffe6e6', color: '#d9534f', padding: '10px', borderRadius: '4px', marginBottom: '15px' }}>
@@ -57,7 +61,7 @@ export default function Login() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
-            placeholder="tanishq@fixtrace.local"
+            placeholder="name@company.com"
             style={{ width: '100%', padding: '10px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box' }}
           />
         </div>
@@ -76,15 +80,20 @@ export default function Login() {
         <button
           type="submit"
           disabled={loading}
-          style={{ padding: '12px', backgroundColor: '#0056b3', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '16px', marginTop: '10px' }}
+          style={{ padding: '12px', backgroundColor: '#0056b3', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '16px', marginTop: '6px' }}
         >
           {loading ? 'Signing in...' : 'Secure Login'}
         </button>
       </form>
 
-      <p style={{ marginTop: '18px', fontSize: '14px', textAlign: 'center' }}>
-        New organization? <Link to="/register">Create an account</Link>
-      </p>
+      <div style={{ marginTop: '18px', fontSize: '13px', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div>
+          Tenant or Client? <Link to="/tenant-login"><strong>Sign in with Mobile OTP</strong></Link>
+        </div>
+        <div>
+          New organization? <Link to="/register">Create an account</Link>
+        </div>
+      </div>
     </div>
   );
 }

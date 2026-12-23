@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { GlobalRole, OrgRole } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 
 const VALID_GLOBAL_ROLES = new Set<string>(Object.values(GlobalRole));
 const VALID_ORG_ROLES = new Set<string>(Object.values(OrgRole));
@@ -13,7 +14,11 @@ function isOrgRole(value: unknown): value is OrgRole {
   return typeof value === 'string' && VALID_ORG_ROLES.has(value);
 }
 
-export const requireAuth = (req: Request, res: Response, next: NextFunction): void => {
+export const requireAuth = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -47,6 +52,32 @@ export const requireAuth = (req: Request, res: Response, next: NextFunction): vo
       return;
     }
 
+    // Live membership check: ensures suspended users and updated roles apply immediately
+    const membership = await prisma.organizationMember.findUnique({
+      where: {
+        userId_organizationId: {
+          userId: decoded.userId,
+          organizationId: decoded.organizationId,
+        },
+      },
+      select: {
+        role: true,
+        isSuspended: true,
+      },
+    });
+
+    if (!membership) {
+      res.status(401).json({ message: 'Organization membership no longer exists' });
+      return;
+    }
+
+    if (membership.isSuspended) {
+      res.status(403).json({
+        message: 'Your access to this organization has been suspended. Contact an administrator.',
+      });
+      return;
+    }
+
     const globalRole: GlobalRole = isGlobalRole(decoded.globalRole)
       ? decoded.globalRole
       : GlobalRole.USER;
@@ -55,7 +86,7 @@ export const requireAuth = (req: Request, res: Response, next: NextFunction): vo
       userId: decoded.userId,
       organizationId: decoded.organizationId,
       globalRole,
-      orgRole: decoded.orgRole,
+      orgRole: membership.role,
     };
 
     next();

@@ -1,8 +1,13 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, getRoleHome, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import TenantLogin from './pages/TenantLogin';
+import PublicReport from './pages/PublicReport';
+import TenantHome from './pages/TenantHome';
+import TechnicianHome from './pages/TechnicianHome';
+import Profile from './pages/Profile';
 import Dashboard from './pages/Dashboard';
 import AddAsset from './pages/AddAsset';
 import EditAsset from './pages/EditAsset';
@@ -10,28 +15,107 @@ import AssetDetails from './pages/AssetDetails';
 import Team from './pages/Team';
 import Infrastructure from './pages/Infrastructure';
 import QrRedirect from './pages/QrRedirect';
+import WorkOrders from './pages/WorkOrders';
+import ReportFault from './pages/ReportFault';
+import WorkOrderDetails from './pages/WorkOrderDetails';
+
+function HomeRedirect() {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div style={{ padding: '40px', fontFamily: 'sans-serif', textAlign: 'center' }}>
+        Loading session...
+      </div>
+    );
+  }
+  return <Navigate to={user ? getRoleHome(user.orgRole) : '/login'} replace />;
+}
+
+const STAFF_ROLES = ['ADMIN', 'FACILITY_MANAGER', 'TECHNICIAN', 'VIEWER'] as const;
 
 function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          {/* Public auth & QR reporting routes */}
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/tenant-login" element={<TenantLogin />} />
+          <Route path="/report/:qrCodeId" element={<PublicReport />} />
 
+          {/* Shared Profile route (all authenticated roles) */}
           <Route
-            path="/dashboard"
+            path="/profile"
             element={
               <ProtectedRoute>
-                <Dashboard />
+                <Profile />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Role-specific home portals */}
+          <Route
+            path="/tenant"
+            element={
+              <ProtectedRoute allowedRoles={['TENANT']}>
+                <TenantHome />
               </ProtectedRoute>
             }
           />
 
           <Route
-            path="/assets/:id"
+            path="/worker"
+            element={
+              <ProtectedRoute allowedRoles={['TECHNICIAN']}>
+                <TechnicianHome />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute allowedRoles={[...STAFF_ROLES]}>
+                <Dashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Work order detail is accessible to TENANT (backend restricts to own reports) */}
+          <Route
+            path="/work-orders/:id"
             element={
               <ProtectedRoute>
+                <WorkOrderDetails />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Staff-only work order queue & reporting */}
+          <Route
+            path="/work-orders"
+            element={
+              <ProtectedRoute allowedRoles={[...STAFF_ROLES]}>
+                <WorkOrders />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/work-orders/new"
+            element={
+              <ProtectedRoute allowedRoles={[...STAFF_ROLES]}>
+                <ReportFault />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Staff-only asset views */}
+          <Route
+            path="/assets/:id"
+            element={
+              <ProtectedRoute allowedRoles={[...STAFF_ROLES]}>
                 <AssetDetails />
               </ProtectedRoute>
             }
@@ -40,12 +124,13 @@ function App() {
           <Route
             path="/qr/:qrCodeId"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={[...STAFF_ROLES]}>
                 <QrRedirect />
               </ProtectedRoute>
             }
           />
 
+          {/* Manager & Admin routes */}
           <Route
             path="/add-asset"
             element={
@@ -82,7 +167,7 @@ function App() {
             }
           />
 
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/" element={<HomeRedirect />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

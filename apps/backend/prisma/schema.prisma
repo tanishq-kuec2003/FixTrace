@@ -24,6 +24,7 @@ enum OrgRole {
   FACILITY_MANAGER
   TECHNICIAN
   VIEWER
+  TENANT
 }
 
 enum AssetStatus {
@@ -82,14 +83,16 @@ model Organization {
 }
 
 model User {
-  id           String     @id @default(uuid())
-  email        String     @unique
-  passwordHash String
-  globalRole   GlobalRole @default(USER)
-  firstName    String
-  lastName     String
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id              String     @id @default(uuid())
+  email           String?    @unique
+  passwordHash    String?
+  phone           String?    @unique
+  phoneVerifiedAt DateTime?
+  globalRole      GlobalRole @default(USER)
+  firstName       String
+  lastName        String
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   // Relations
   organizationMembers OrganizationMember[]
@@ -103,6 +106,7 @@ model OrganizationMember {
   userId         String
   organizationId String
   role           OrgRole  @default(VIEWER)
+  isSuspended    Boolean  @default(false)
   createdAt      DateTime @default(now())
 
   // Relations
@@ -112,6 +116,19 @@ model OrganizationMember {
   // A user can only have one membership record per organization
   @@unique([userId, organizationId])
   @@index([organizationId])
+}
+
+model OtpChallenge {
+  id         String    @id @default(uuid())
+  phone      String
+  codeHash   String
+  purpose    String    @default("TENANT_LOGIN")
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, purpose, createdAt])
 }
 
 // ==========================================
@@ -169,11 +186,11 @@ model Asset {
   updatedAt      DateTime    @updatedAt
 
   // Relations
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  location     Location?    @relation(fields: [locationId], references: [id], onDelete: SetNull)
-  department   Department?  @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  workOrders   WorkOrder[]
-  history      AssetHistory[]
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  location        Location?        @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  department      Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  workOrders      WorkOrder[]
+  history         AssetHistory[]
   maintenanceLogs MaintenanceLog[]
 
   @@index([organizationId, category])

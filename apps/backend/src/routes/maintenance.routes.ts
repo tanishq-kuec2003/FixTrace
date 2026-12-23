@@ -9,32 +9,36 @@ const VALID_LOG_STATUSES = new Set<string>(['OPEN', 'IN_PROGRESS', 'COMPLETED'])
 
 router.use(requireAuth);
 
-// GET /api/maintenance/:assetId - Fetch all logs for a specific asset
-router.get('/:assetId', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { assetId } = req.params;
-    const organizationId = req.user!.organizationId;
+// GET /api/maintenance/:assetId - Fetch all logs for a specific asset (staff only)
+router.get(
+  '/:assetId',
+  requireRole(OrgRole.ADMIN, OrgRole.FACILITY_MANAGER, OrgRole.TECHNICIAN, OrgRole.VIEWER),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const { assetId } = req.params;
+      const organizationId = req.user!.organizationId;
 
-    const asset = await prisma.asset.findFirst({
-      where: { id: assetId, organizationId },
-    });
+      const asset = await prisma.asset.findFirst({
+        where: { id: assetId, organizationId },
+      });
 
-    if (!asset) {
-      res.status(404).json({ message: 'Asset not found or unauthorized' });
-      return;
+      if (!asset) {
+        res.status(404).json({ message: 'Asset not found or unauthorized' });
+        return;
+      }
+
+      const logs = await prisma.maintenanceLog.findMany({
+        where: { assetId },
+        orderBy: { performedAt: 'desc' },
+      });
+
+      res.json(logs);
+    } catch (error: any) {
+      console.error('Error fetching maintenance logs:', error);
+      res.status(500).json({ message: 'Failed to fetch maintenance logs' });
     }
-
-    const logs = await prisma.maintenanceLog.findMany({
-      where: { assetId },
-      orderBy: { performedAt: 'desc' },
-    });
-
-    res.json(logs);
-  } catch (error: any) {
-    console.error('Error fetching maintenance logs:', error);
-    res.status(500).json({ message: 'Failed to fetch maintenance logs' });
   }
-});
+);
 
 // POST /api/maintenance/:assetId - Add a new maintenance log to an asset
 router.post(

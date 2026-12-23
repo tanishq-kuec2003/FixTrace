@@ -9,6 +9,8 @@ import assetRoutes from './routes/assets.routes';
 import maintenanceRoutes from './routes/maintenance.routes';
 import locationRoutes from './routes/locations.routes';
 import departmentRoutes from './routes/departments.routes';
+import workOrderRoutes from './routes/workOrders.routes';
+import publicRoutes from './routes/public.routes';
 
 dotenv.config();
 
@@ -31,6 +33,8 @@ app.use('/api/assets', assetRoutes);
 app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/locations', locationRoutes);
 app.use('/api/departments', departmentRoutes);
+app.use('/api/work-orders', workOrderRoutes);
+app.use('/api/public', publicRoutes);
 
 app.get('/api/health', async (_req, res) => {
   try {
