@@ -3,7 +3,6 @@ import { AuthProvider, getRoleHome, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
-import TenantLogin from './pages/TenantLogin';
 import PublicReport from './pages/PublicReport';
 import TenantHome from './pages/TenantHome';
 import TechnicianHome from './pages/TechnicianHome';
@@ -41,7 +40,7 @@ function App() {
           {/* Public auth & QR reporting routes */}
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
-          <Route path="/tenant-login" element={<TenantLogin />} />
+          <Route path="/tenant-login" element={<Navigate to="/login?mode=client" replace />} />
           <Route path="/report/:qrCodeId" element={<PublicReport />} />
 
           {/* Shared Profile route (all authenticated roles) */}

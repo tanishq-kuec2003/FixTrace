@@ -315,6 +315,17 @@ router.post('/otp/verify', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
+    if (
+      !qrAsset &&
+      existingUser &&
+      !existingUser.organizationMembers.some((m) => m.role === OrgRole.TENANT)
+    ) {
+      res.status(403).json({
+        message: 'Staff accounts must sign in using the Staff (Email & Password) tab.',
+      });
+      return;
+    }
+
     let needsProfile = false;
 
     const { user, membership } = await prisma.$transaction(async (tx) => {
@@ -351,8 +362,7 @@ router.post('/otp/verify', async (req: Request, res: Response): Promise<void> =>
         ? currentUser.organizationMembers.find(
             (m) => m.organizationId === qrAsset!.organizationId
           )
-        : currentUser.organizationMembers.find((m) => m.role === OrgRole.TENANT) ||
-          currentUser.organizationMembers[0];
+        : currentUser.organizationMembers.find((m) => m.role === OrgRole.TENANT);
 
       // First scan on a new organization creates a TENANT membership (never downgrades staff)
       if (!activeMembership && qrAsset) {
