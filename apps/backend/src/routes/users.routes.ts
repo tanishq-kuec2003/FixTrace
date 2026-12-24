@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcrypt';
-import { OrgRole, Prisma, WorkOrderStatus } from '@prisma/client';
+import { AuditAction, OrgRole, Prisma, WorkOrderStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { recordAuditLog } from '../lib/audit';
 import { normalizePhone } from '../lib/phone';
 import { requireAuth, requireRole } from '../middleware/authMiddleware';
 
@@ -336,6 +337,15 @@ router.post(
           },
         });
       });
+      
+      await recordAuditLog({
+  organizationId,
+  actorUserId: req.user!.userId,
+  action: AuditAction.MEMBER_CREATED,
+  entityType: 'MEMBER',
+  entityId: membership.id,
+  summary: `Created ${membership.role} account for ${email}`,
+});
 
       res.status(201).json(membership);
     } catch (error) {
@@ -405,6 +415,15 @@ router.post(
         where: { id: existingMember.userId },
         data: { passwordHash: newHash },
       });
+      
+      await recordAuditLog({
+  organizationId,
+  actorUserId: req.user!.userId,
+  action: AuditAction.MEMBER_UPDATED,
+  entityType: 'MEMBER',
+  entityId: existingMember.id,
+  summary: `Reset password for ${existingMember.user.email}`,
+});
 
       res.json({ message: 'Worker password reset successfully' });
     } catch (error) {
@@ -492,6 +511,15 @@ router.patch(
         },
       });
 
+      await recordAuditLog({
+  organizationId,
+  actorUserId: req.user!.userId,
+  action: AuditAction.MEMBER_UPDATED,
+  entityType: 'MEMBER',
+  entityId: updatedMember.id,
+  summary: `Updated member ${updatedMember.user.email || updatedMember.user.phone || updatedMember.id} (role: ${updatedMember.role}, suspended: ${updatedMember.isSuspended})`,
+});
+
       res.json(updatedMember);
     } catch (error) {
       console.error('Error updating organization member:', error);
@@ -534,6 +562,15 @@ router.delete(
       }
 
       await prisma.organizationMember.delete({ where: { id: memberId } });
+
+      await recordAuditLog({
+  organizationId,
+  actorUserId: req.user!.userId,
+  action: AuditAction.MEMBER_REMOVED,
+  entityType: 'MEMBER',
+  entityId: memberId,
+  summary: `Removed organization member (${existingMember.role})`,
+});
 
       res.json({ message: 'Member removed from organization' });
     } catch (error) {

@@ -17,6 +17,8 @@ import QrRedirect from './pages/QrRedirect';
 import WorkOrders from './pages/WorkOrders';
 import ReportFault from './pages/ReportFault';
 import WorkOrderDetails from './pages/WorkOrderDetails';
+import Analytics from './pages/Analytics';
+import AuditLogs from './pages/AuditLogs';
 
 function HomeRedirect() {
   const { user, loading } = useAuth();
@@ -162,6 +164,23 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
                 <Team />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/analytics"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
+                <Analytics />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/audit-logs"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'FACILITY_MANAGER']}>
+                <AuditLogs />
               </ProtectedRoute>
             }
           />

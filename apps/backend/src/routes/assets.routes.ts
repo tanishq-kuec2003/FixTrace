@@ -1,7 +1,8 @@
 import { Router, Request, Response } from 'express';
-import { AssetEventType, AssetStatus, OrgRole, Prisma } from '@prisma/client';
+import { AssetEventType, AssetStatus, AuditAction, OrgRole, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { recordAuditLog } from '../lib/audit';
 import { requireAuth, requireRole } from '../middleware/authMiddleware';
 
 const router = Router();
@@ -173,6 +174,15 @@ router.post(
 
         return created;
       });
+
+      await recordAuditLog({
+  organizationId,
+  actorUserId: req.user!.userId,
+  action: AuditAction.ASSET_CREATED,
+  entityType: 'ASSET',
+  entityId: asset.id,
+  summary: `Registered asset "${asset.name}" (${asset.category})`,
+});
 
       res.status(201).json(asset);
     } catch (error) {
@@ -410,6 +420,15 @@ router.put(
         return updated;
       });
 
+      await recordAuditLog({
+  organizationId,
+  actorUserId: req.user!.userId,
+  action: AuditAction.ASSET_UPDATED,
+  entityType: 'ASSET',
+  entityId: updatedAsset.id,
+  summary: `Updated asset "${updatedAsset.name}" (status: ${updatedAsset.status})`,
+});
+
       res.json(updatedAsset);
     } catch (error) {
       console.error('Error updating asset:', error);
@@ -536,6 +555,15 @@ router.patch(
         });
       });
 
+      await recordAuditLog({
+  organizationId,
+  actorUserId: req.user!.userId,
+  action: AuditAction.ASSET_UPDATED,
+  entityType: 'ASSET',
+  entityId: updatedAsset.id,
+  summary: `Field update on "${updatedAsset.name}" (status: ${updatedAsset.status})`,
+});
+
       res.json(updatedAsset);
     } catch (error) {
       console.error('Error performing asset field update:', error);
@@ -568,6 +596,15 @@ router.delete(
       await prisma.asset.delete({
         where: { id: assetId },
       });
+      
+      await recordAuditLog({
+  organizationId,
+  actorUserId: req.user!.userId,
+  action: AuditAction.ASSET_DELETED,
+  entityType: 'ASSET',
+  entityId: assetId,
+  summary: `Deleted asset "${existingAsset.name}"`,
+});
 
       res.json({ message: 'Asset deleted successfully' });
     } catch (error) {

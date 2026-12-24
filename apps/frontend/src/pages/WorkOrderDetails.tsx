@@ -8,6 +8,7 @@ import {
   ASSIGNABLE_WORK_ORDER_STATUSES,
   formatUserName,
   getPriorityStyle,
+  getSlaBadgeInfo,
   getWorkOrderStatusStyle,
 } from '../types/workOrder';
 import type { WorkOrder, WorkOrderStatus } from '../types/workOrder';
@@ -44,26 +45,22 @@ export default function WorkOrderDetails() {
   const [loadError, setLoadError] = useState('');
   const [conflictMessage, setConflictMessage] = useState('');
 
-  // Assignment panel state (ADMIN / FACILITY_MANAGER)
   const [selectedTechId, setSelectedTechId] = useState('');
   const [assignDueDate, setAssignDueDate] = useState('');
   const [assignNote, setAssignNote] = useState('');
   const [assigning, setAssigning] = useState(false);
   const [assignError, setAssignError] = useState('');
 
-  // Status transition panel state
   const [targetStatus, setTargetStatus] = useState<'' | WorkOrderStatus>('');
   const [transitionNote, setTransitionNote] = useState('');
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [transitioning, setTransitioning] = useState(false);
   const [transitionError, setTransitionError] = useState('');
 
-  // Activity note state
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
   const [commentError, setCommentError] = useState('');
 
-  // Worker accept/decline state
   const [respondNote, setRespondNote] = useState('');
   const [responding, setResponding] = useState(false);
   const [respondError, setRespondError] = useState('');
@@ -121,7 +118,6 @@ export default function WorkOrderDetails() {
 
     loadWorkOrder();
 
-    // Only managers are permitted to query /api/users/members
     if (isManager) {
       api
         .get<OrgMember[]>('/users/members')
@@ -133,9 +129,7 @@ export default function WorkOrderDetails() {
           );
           setAssignableMembers(eligible);
         })
-        .catch(() => {
-          // Non-blocking fallback
-        });
+        .catch(() => {});
     }
   }, [id, isManager, backTarget, loadWorkOrder, navigate]);
 
@@ -295,6 +289,7 @@ export default function WorkOrderDetails() {
     );
   }
 
+  const slaBadge = getSlaBadgeInfo(workOrder);
   const allowedNextStatuses = workOrder.allowedNextStatuses || [];
   const canAssign = isManager && ASSIGNABLE_WORK_ORDER_STATUSES.includes(workOrder.status);
   const canRespondAssignment =
@@ -332,7 +327,6 @@ export default function WorkOrderDetails() {
         </span>
       </div>
 
-      {/* 409 Conflict Banner */}
       {conflictMessage && (
         <div
           style={{
@@ -358,11 +352,24 @@ export default function WorkOrderDetails() {
         </div>
       )}
 
-      {/* Main Work Order Summary Card */}
       <div style={{ border: '1px solid #ddd', borderRadius: '8px', padding: '22px', backgroundColor: '#f8f9fa', marginBottom: '24px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
           <h2 style={{ margin: 0, color: '#222' }}>{workOrder.title}</h2>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {slaBadge && (
+              <span
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '4px',
+                  fontSize: '12px',
+                  fontWeight: 'bold',
+                  backgroundColor: slaBadge.backgroundColor,
+                  color: slaBadge.color,
+                }}
+              >
+                {slaBadge.label}
+              </span>
+            )}
             <span style={{ padding: '4px 10px', borderRadius: '4px', fontSize: '12px', fontWeight: 'bold', ...getPriorityStyle(workOrder.priority) }}>
               {workOrder.priority}
             </span>
@@ -407,6 +414,16 @@ export default function WorkOrderDetails() {
               ? new Date(workOrder.expectedCompletionAt).toLocaleDateString()
               : 'Not set'}
           </div>
+          {workOrder.slaDueAt && (
+            <div>
+              <strong>SLA Deadline:</strong> {new Date(workOrder.slaDueAt).toLocaleString()}
+              {workOrder.slaBreachedAt && (
+                <span style={{ color: '#dc3545', fontWeight: 'bold', marginLeft: '6px' }}>
+                  (Breached {new Date(workOrder.slaBreachedAt).toLocaleString()})
+                </span>
+              )}
+            </div>
+          )}
           <div>
             <strong>Created:</strong> {new Date(workOrder.createdAt).toLocaleString()}
           </div>
@@ -444,7 +461,6 @@ export default function WorkOrderDetails() {
         )}
       </div>
 
-      {/* Worker Accept / Decline Assignment Card */}
       {canRespondAssignment && (
         <div style={{ border: '2px solid #0d6efd', backgroundColor: '#f8fbff', borderRadius: '8px', padding: '18px 20px', marginBottom: '24px' }}>
           <h3 style={{ margin: '0 0 6px 0' }}>Respond to Assignment</h3>
@@ -480,10 +496,8 @@ export default function WorkOrderDetails() {
         </div>
       )}
 
-      {/* Action Panels */}
       {(canAssign || allowedNextStatuses.length > 0) && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px', marginBottom: '24px' }}>
-          {/* Assignment Panel (Managers only) */}
           {canAssign && (
             <div style={{ border: '1px solid #ddd', borderRadius: '8px', padding: '20px' }}>
               <h3 style={{ marginTop: 0 }}>
@@ -547,7 +561,6 @@ export default function WorkOrderDetails() {
             </div>
           )}
 
-          {/* Backend-Driven Status Transition Panel */}
           {allowedNextStatuses.length > 0 && (
             <div style={{ border: '1px solid #ddd', borderRadius: '8px', padding: '20px' }}>
               <h3 style={{ marginTop: 0 }}>Update Workflow Status</h3>
@@ -649,7 +662,6 @@ export default function WorkOrderDetails() {
         </div>
       )}
 
-      {/* Progress / Comment Form */}
       {canComment && (
         <div style={{ border: '1px solid #ddd', borderRadius: '8px', padding: '20px', marginBottom: '24px' }}>
           <h3 style={{ marginTop: 0 }}>Post Progress Update</h3>
@@ -675,7 +687,6 @@ export default function WorkOrderDetails() {
         </div>
       )}
 
-      {/* Immutable Audit Trail */}
       <h3>Activity & Audit Trail ({workOrder.updates?.length ?? 0})</h3>
       {!workOrder.updates || workOrder.updates.length === 0 ? (
         <p style={{ color: '#666' }}>No activity recorded yet.</p>

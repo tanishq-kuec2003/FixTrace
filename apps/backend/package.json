@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc"
+    "build": "tsc",
+    "worker": "tsx watch src/workers/index.ts"
   },
   "dependencies": {
     "@fixtrace/shared-types": "*",

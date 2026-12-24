@@ -60,6 +60,9 @@ export interface WorkOrder {
   expectedCompletionAt: string | null;
   resolvedAt: string | null;
   closedAt: string | null;
+  slaDueAt?: string | null;
+  slaBreachedAt?: string | null;
+  escalatedAt?: string | null;
   asset: WorkOrderAssetSummary;
   reporter: UserSummary | null;
   assignedTechnician: UserSummary | null;
@@ -134,4 +137,65 @@ export function getPriorityStyle(priority: WorkOrderPriority) {
     default:
       return { backgroundColor: '#6c757d', color: '#ffffff' };
   }
+}
+
+const TERMINAL_OR_DONE_STATUSES = new Set<WorkOrderStatus>([
+  'RESOLVED',
+  'VERIFIED',
+  'CLOSED',
+  'REJECTED',
+]);
+
+export interface SlaBadgeInfo {
+  label: string;
+  backgroundColor: string;
+  color: string;
+  isBreached: boolean;
+}
+
+export function getSlaBadgeInfo(wo: {
+  status: WorkOrderStatus;
+  slaDueAt?: string | null;
+  slaBreachedAt?: string | null;
+}): SlaBadgeInfo | null {
+  if (!wo.slaDueAt || wo.status === 'REJECTED') return null;
+
+  const isDone = TERMINAL_OR_DONE_STATUSES.has(wo.status);
+  const dueMs = new Date(wo.slaDueAt).getTime();
+  const remainingMs = dueMs - Date.now();
+
+  if (wo.slaBreachedAt || (!isDone && remainingMs < 0)) {
+    return {
+      label: isDone ? 'SLA Missed' : 'SLA BREACHED',
+      backgroundColor: '#dc3545',
+      color: '#ffffff',
+      isBreached: true,
+    };
+  }
+
+  if (isDone) {
+    return {
+      label: 'SLA Met',
+      backgroundColor: '#d4edda',
+      color: '#155724',
+      isBreached: false,
+    };
+  }
+
+  const remainingHours = Math.ceil(remainingMs / (1000 * 60 * 60));
+  if (remainingHours <= 4) {
+    return {
+      label: `Due in ${Math.max(1, remainingHours)}h`,
+      backgroundColor: '#fd7e14',
+      color: '#ffffff',
+      isBreached: false,
+    };
+  }
+
+  return {
+    label: `SLA: ${remainingHours}h left`,
+    backgroundColor: '#e9ecef',
+    color: '#495057',
+    isBreached: false,
+  };
 }

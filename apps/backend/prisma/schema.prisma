@@ -63,6 +63,31 @@ enum AssetEventType {
   RETIREMENT
 }
 
+enum NotificationType {
+  WORK_ORDER_CREATED
+  WORK_ORDER_ASSIGNED
+  WORK_ORDER_DECLINED
+  WORK_ORDER_STATUS_CHANGED
+  WORK_ORDER_RESOLVED
+  SLA_BREACHED
+}
+
+enum AuditAction {
+  AUTH_LOGIN
+  AUTH_OTP_LOGIN
+  MEMBER_CREATED
+  MEMBER_UPDATED
+  MEMBER_REMOVED
+  ASSET_CREATED
+  ASSET_UPDATED
+  ASSET_DELETED
+  WORK_ORDER_CREATED
+  WORK_ORDER_ASSIGNED
+  WORK_ORDER_RESPONDED
+  WORK_ORDER_STATUS_CHANGED
+  SLA_ESCALATED
+}
+
 // ==========================================
 // AUTH & MULTI-TENANCY
 // ==========================================
@@ -80,6 +105,8 @@ model Organization {
   departments Department[]
   assets      Asset[]
   workOrders  WorkOrder[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
 }
 
 model User {
@@ -99,6 +126,8 @@ model User {
   reportedIssues      WorkOrder[]          @relation("ReportedWorkOrders")
   assignedWorkOrders  WorkOrder[]          @relation("AssignedWorkOrders")
   workOrderUpdates    WorkOrderUpdate[]    @relation("UpdatedBy")
+  notifications Notification[]
+  auditLogs     AuditLog[]
 }
 
 model OrganizationMember {
@@ -235,6 +264,9 @@ model WorkOrder {
   expectedCompletionAt DateTime?         
   resolvedAt           DateTime?
   closedAt             DateTime?
+  slaDueAt      DateTime?
+  slaBreachedAt DateTime?
+  escalatedAt   DateTime?
 
   // Relations
   organization       Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -242,9 +274,11 @@ model WorkOrder {
   reporter           User?             @relation("ReportedWorkOrders", fields: [reporterId], references: [id], onDelete: SetNull)
   assignedTechnician User?             @relation("AssignedWorkOrders", fields: [assignedTechnicianId], references: [id], onDelete: SetNull)
   updates            WorkOrderUpdate[]
+  notifications Notification[]
 
   @@index([organizationId, status])
   @@index([organizationId, assignedTechnicianId])
+  
 }
 
 // Immutable Audit Log for Work Orders
@@ -275,4 +309,46 @@ model AssetHistory {
   asset       Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
 
   @@index([assetId, timestamp])
+}
+
+// ==========================================
+// OPERATIONAL INTELLIGENCE
+// ==========================================
+
+model Notification {
+  id             String           @id @default(uuid())
+  organizationId String
+  userId         String
+  workOrderId    String?
+  type           NotificationType
+  title          String
+  message        String
+  isRead         Boolean          @default(false)
+  readAt         DateTime?
+  createdAt      DateTime         @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workOrder    WorkOrder?   @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead, createdAt])
+  @@index([organizationId, createdAt])
+}
+
+model AuditLog {
+  id             String      @id @default(uuid())
+  organizationId String
+  actorUserId    String?
+  action         AuditAction
+  entityType     String
+  entityId       String?
+  summary        String
+  metadata       Json?
+  createdAt      DateTime    @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actorUser    User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, entityType, entityId])
 }

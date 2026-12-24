@@ -11,6 +11,9 @@ import locationRoutes from './routes/locations.routes';
 import departmentRoutes from './routes/departments.routes';
 import workOrderRoutes from './routes/workOrders.routes';
 import publicRoutes from './routes/public.routes';
+import notificationRoutes from './routes/notifications.routes';
+import auditLogRoutes from './routes/auditLogs.routes';
+import analyticsRoutes from './routes/analytics.routes';
 
 dotenv.config();
 
@@ -27,6 +30,7 @@ app.use(
 app.use(express.json());
 
 // Register API Routes
+app.use('/api/public', publicRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/assets', assetRoutes);
@@ -34,7 +38,9 @@ app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/locations', locationRoutes);
 app.use('/api/departments', departmentRoutes);
 app.use('/api/work-orders', workOrderRoutes);
-app.use('/api/public', publicRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/audit-logs', auditLogRoutes);
+app.use('/api/analytics', analyticsRoutes);
 
 app.get('/api/health', async (_req, res) => {
   try {

@@ -2,9 +2,10 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
-import { OrgRole } from '@prisma/client';
+import { AuditAction, OrgRole } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { recordAuditLog } from '../lib/audit';
 import { normalizePhone } from '../lib/phone';
 import { sendOtpSms } from '../lib/smsProvider';
 
@@ -149,6 +150,14 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       { expiresIn: '24h' }
     );
 
+    await recordAuditLog({
+  organizationId: primaryMembership.organizationId,
+  actorUserId: user.id,
+  action: AuditAction.AUTH_LOGIN,
+  entityType: 'AUTH',
+  entityId: user.id,
+  summary: `Staff sign-in (${primaryMembership.role}): ${user.email}`,
+});
     res.json({
       token,
       user: {
@@ -407,6 +416,15 @@ router.post('/otp/verify', async (req: Request, res: Response): Promise<void> =>
       secret,
       { expiresIn: '24h' }
     );
+
+    await recordAuditLog({
+  organizationId: membership.organizationId,
+  actorUserId: user.id,
+  action: AuditAction.AUTH_OTP_LOGIN,
+  entityType: 'AUTH',
+  entityId: user.id,
+  summary: `OTP sign-in (${membership.role}): ${user.phone}`,
+});
 
     res.json({
       token,

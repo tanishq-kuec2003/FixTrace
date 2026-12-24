@@ -7,6 +7,7 @@ import {
   WORK_ORDER_STATUSES,
   formatUserName,
   getPriorityStyle,
+  getSlaBadgeInfo,
   getWorkOrderStatusStyle,
 } from '../types/workOrder';
 import type { WorkOrder, WorkOrderPriority, WorkOrderStatus } from '../types/workOrder';
@@ -48,7 +49,6 @@ export default function WorkOrders() {
         const res = await api.get<WorkOrder[]>('/work-orders', { params });
         if (!cancelled) {
           setWorkOrders(res.data);
-          // Keep KPI cards based on full unfiltered queue
           if (Object.keys(params).length === 0) {
             setSummaryOrders(res.data);
           }
@@ -80,7 +80,6 @@ export default function WorkOrders() {
     setAssigneeFilter('ALL');
   };
 
-  // KPIs from unfiltered queue
   const openCount = summaryOrders.filter((w) => w.status === 'OPEN').length;
   const activeRepairCount = summaryOrders.filter((w) =>
     ['UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD'].includes(w.status)
@@ -94,7 +93,6 @@ export default function WorkOrders() {
 
   return (
     <div style={{ padding: '40px', fontFamily: 'sans-serif', maxWidth: '1200px', margin: '0 auto' }}>
-      {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '24px' }}>
         <div>
           <h2 style={{ margin: '0 0 4px 0' }}>Work Orders & Fault Queue</h2>
@@ -127,7 +125,6 @@ export default function WorkOrders() {
         </div>
       </div>
 
-      {/* KPI Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '14px', marginBottom: '24px' }}>
         <div style={{ padding: '16px', borderRadius: '8px', border: '1px solid #ddd', backgroundColor: '#f8f9fa' }}>
           <div style={{ fontSize: '13px', color: '#666' }}>Total Tickets</div>
@@ -151,7 +148,6 @@ export default function WorkOrders() {
         </div>
       </div>
 
-      {/* Filter Bar */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', marginBottom: '20px' }}>
         <input
           type="text"
@@ -219,82 +215,100 @@ export default function WorkOrders() {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {workOrders.map((wo) => (
-            <div
-              key={wo.id}
-              onClick={() => navigate(`/work-orders/${wo.id}`)}
-              style={{
-                border: '1px solid #ddd',
-                borderRadius: '8px',
-                padding: '16px 20px',
-                cursor: 'pointer',
-                backgroundColor: '#fff',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px', marginBottom: '8px' }}>
-                <div>
-                  <strong style={{ fontSize: '16px', color: '#222', marginRight: '10px' }}>
-                    {wo.title}
-                  </strong>
-                  <span style={{ fontSize: '12px', color: '#777' }}>v{wo.version}</span>
+          {workOrders.map((wo) => {
+            const slaBadge = getSlaBadgeInfo(wo);
+
+            return (
+              <div
+                key={wo.id}
+                onClick={() => navigate(`/work-orders/${wo.id}`)}
+                style={{
+                  border: slaBadge?.isBreached ? '1px solid #dc3545' : '1px solid #ddd',
+                  borderRadius: '8px',
+                  padding: '16px 20px',
+                  cursor: 'pointer',
+                  backgroundColor: slaBadge?.isBreached ? '#fff9f9' : '#fff',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px', marginBottom: '8px' }}>
+                  <div>
+                    <strong style={{ fontSize: '16px', color: '#222', marginRight: '10px' }}>
+                      {wo.title}
+                    </strong>
+                    <span style={{ fontSize: '12px', color: '#777' }}>v{wo.version}</span>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    {slaBadge && (
+                      <span
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: '4px',
+                          fontSize: '11px',
+                          fontWeight: 'bold',
+                          backgroundColor: slaBadge.backgroundColor,
+                          color: slaBadge.color,
+                        }}
+                      >
+                        {slaBadge.label}
+                      </span>
+                    )}
+                    <span
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: '4px',
+                        fontSize: '11px',
+                        fontWeight: 'bold',
+                        ...getPriorityStyle(wo.priority),
+                      }}
+                    >
+                      {wo.priority}
+                    </span>
+                    <span
+                      style={{
+                        padding: '3px 10px',
+                        borderRadius: '4px',
+                        fontSize: '11px',
+                        fontWeight: 'bold',
+                        ...getWorkOrderStatusStyle(wo.status),
+                      }}
+                    >
+                      {wo.status}
+                    </span>
+                  </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span
-                    style={{
-                      padding: '3px 8px',
-                      borderRadius: '4px',
-                      fontSize: '11px',
-                      fontWeight: 'bold',
-                      ...getPriorityStyle(wo.priority),
-                    }}
-                  >
-                    {wo.priority}
-                  </span>
-                  <span
-                    style={{
-                      padding: '3px 10px',
-                      borderRadius: '4px',
-                      fontSize: '11px',
-                      fontWeight: 'bold',
-                      ...getWorkOrderStatusStyle(wo.status),
-                    }}
-                  >
-                    {wo.status}
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ fontSize: '13px', color: '#555', marginBottom: '6px' }}>
-                <strong>Asset:</strong> {wo.asset.name}
-                {wo.asset.location ? ` (${wo.asset.location.name})` : ''}
-                {wo.faultCategory && (
-                  <>
-                    {' • '}
-                    <strong>Category:</strong> {wo.faultCategory}
-                  </>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '12px', color: '#777' }}>
-                <div>
-                  <strong>Technician:</strong> {formatUserName(wo.assignedTechnician)}
-                  {' • '}
-                  <strong>Reported by:</strong> {wo.reporter ? formatUserName(wo.reporter) : 'Unknown'}
-                  {wo.expectedCompletionAt && (
+                <div style={{ fontSize: '13px', color: '#555', marginBottom: '6px' }}>
+                  <strong>Asset:</strong> {wo.asset.name}
+                  {wo.asset.location ? ` (${wo.asset.location.name})` : ''}
+                  {wo.faultCategory && (
                     <>
                       {' • '}
-                      <strong>Due:</strong> {new Date(wo.expectedCompletionAt).toLocaleDateString()}
+                      <strong>Category:</strong> {wo.faultCategory}
                     </>
                   )}
                 </div>
-                <div>
-                  {wo._count?.updates ?? 0} update(s) • {new Date(wo.createdAt).toLocaleString()}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '12px', color: '#777' }}>
+                  <div>
+                    <strong>Technician:</strong> {formatUserName(wo.assignedTechnician)}
+                    {' • '}
+                    <strong>Reported by:</strong> {wo.reporter ? formatUserName(wo.reporter) : 'Unknown'}
+                    {wo.expectedCompletionAt && (
+                      <>
+                        {' • '}
+                        <strong>Due:</strong> {new Date(wo.expectedCompletionAt).toLocaleDateString()}
+                      </>
+                    )}
+                  </div>
+                  <div>
+                    {wo._count?.updates ?? 0} update(s) • {new Date(wo.createdAt).toLocaleString()}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

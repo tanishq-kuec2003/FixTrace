@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import NotificationBell from '../components/NotificationBell';
 import type { Asset } from '../types/asset';
 import {
   getPriorityStyle,
@@ -21,7 +22,6 @@ export default function TechnicianHome() {
   const [error, setError] = useState('');
   const [conflictBanner, setConflictBanner] = useState('');
 
-  // Inline decline state
   const [decliningId, setDecliningId] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState('');
   const [respondingId, setRespondingId] = useState<string | null>(null);
@@ -78,7 +78,6 @@ export default function TechnicianHome() {
           prev.map((item) => (item.id === wo.id ? res.data : item))
         );
       } else {
-        // Declined ticket returns to manager queue unassigned
         setMyOrders((prev) => prev.filter((item) => item.id !== wo.id));
         setDecliningId(null);
         setDeclineReason('');
@@ -118,7 +117,6 @@ export default function TechnicianHome() {
 
   return (
     <div style={{ padding: '36px 24px', fontFamily: 'sans-serif', maxWidth: '1150px', margin: '0 auto' }}>
-      {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '22px' }}>
         <div>
           <h2 style={{ margin: '0 0 4px 0' }}>Technician Work Queue</h2>
@@ -131,7 +129,8 @@ export default function TechnicianHome() {
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <NotificationBell />
           <button
             onClick={() => navigate('/work-orders')}
             style={{ padding: '8px 14px', backgroundColor: '#17a2b8', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
@@ -168,7 +167,6 @@ export default function TechnicianHome() {
         </div>
       </div>
 
-      {/* KPI Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '14px', marginBottom: '24px' }}>
         <div style={{ padding: '16px', borderRadius: '8px', border: '1px solid #b6d4fe', backgroundColor: '#cce5ff' }}>
           <div style={{ fontSize: '12px', color: '#004085' }}>Awaiting Accept / Decline</div>
@@ -206,7 +204,6 @@ export default function TechnicianHome() {
         <p>Loading your work queue...</p>
       ) : (
         <>
-          {/* Section 1: Pending Acceptance */}
           <div style={{ marginBottom: '28px' }}>
             <h3 style={{ marginTop: 0 }}>New Assignments — Accept or Decline ({pendingAcceptance.length})</h3>
             {pendingAcceptance.length === 0 ? (
@@ -296,7 +293,6 @@ export default function TechnicianHome() {
             )}
           </div>
 
-          {/* Section 2: Active Jobs */}
           <div style={{ marginBottom: '28px' }}>
             <h3>Active Jobs ({activeWork.length})</h3>
             {activeWork.length === 0 ? (
@@ -331,7 +327,6 @@ export default function TechnicianHome() {
             )}
           </div>
 
-          {/* Section 3: Floor Equipment Field Updates */}
           <div style={{ border: '1px solid #ddd', borderRadius: '8px', padding: '20px', marginBottom: '28px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
               <div>
@@ -369,7 +364,6 @@ export default function TechnicianHome() {
             )}
           </div>
 
-          {/* Section 4: Completed History */}
           <div>
             <h3>Completed / Resolved ({completedWork.length})</h3>
             {completedWork.length === 0 ? (

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import type { Asset, AssetStatus, InfrastructureItem } from '../types/asset';
+import NotificationBell from '../components/NotificationBell';
 
 const ASSET_STATUSES: AssetStatus[] = [
   'OPERATIONAL',
@@ -175,7 +176,25 @@ export default function Dashboard() {
           )}
         </div>
 
+          
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <NotificationBell />
+{canManageAssets && (
+  <>
+    <button
+      onClick={() => navigate('/analytics')}
+      style={{ padding: '8px 14px', backgroundColor: '#6610f2', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+    >
+      Analytics
+    </button>
+    <button
+      onClick={() => navigate('/audit-logs')}
+      style={{ padding: '8px 14px', backgroundColor: '#212529', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+    >
+      Audit Logs
+    </button>
+  </>
+)}
           {user?.orgRole === 'TECHNICIAN' && (
             <button
               onClick={() => navigate('/worker')}

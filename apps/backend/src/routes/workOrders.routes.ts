@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express';
 import {
   AssetEventType,
   AssetStatus,
+  AuditAction,
+  NotificationType,
   OrgRole,
   Prisma,
   WorkOrderPriority,
@@ -15,16 +17,45 @@ import {
   getAllowedNextStatuses,
   validateWorkOrderTransition,
 } from '../lib/workOrderStateMachine';
+import { computeSlaDueAt } from '../lib/sla';
+import { recordAuditLog } from '../lib/audit';
+import { enqueueNotifications } from '../queues/notification.queue';
+import { cancelSlaCheck, scheduleSlaCheck } from '../queues/sla.queue';
 
 const router = Router();
 
 const MAX_OPEN_TENANT_TICKETS = 5;
+
+const SLA_TERMINATING_STATUSES = new Set<WorkOrderStatus>([
+  WorkOrderStatus.RESOLVED,
+  WorkOrderStatus.VERIFIED,
+  WorkOrderStatus.CLOSED,
+  WorkOrderStatus.REJECTED,
+]);
 
 class VersionConflictError extends Error {
   constructor() {
     super('Work order was modified by another user. Please refresh and try again.');
     this.name = 'VersionConflictError';
   }
+}
+
+async function getActiveManagerIds(
+  organizationId: string,
+  excludeUserId?: string
+): Promise<string[]> {
+  const managers = await prisma.organizationMember.findMany({
+    where: {
+      organizationId,
+      isSuspended: false,
+      role: { in: [OrgRole.ADMIN, OrgRole.FACILITY_MANAGER] },
+    },
+    select: { userId: true },
+  });
+
+  return managers
+    .map((m) => m.userId)
+    .filter((id) => !excludeUserId || id !== excludeUserId);
 }
 
 const optionalNullableString = z
@@ -140,7 +171,7 @@ const ASSIGNABLE_ROLES: OrgRole[] = [
 
 router.use(requireAuth);
 
-// POST /api/work-orders - Report a fault (all authenticated org roles)
+// POST /api/work-orders - Report a fault + schedule SLA + notify managers
 router.post('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = createWorkOrderSchema.safeParse(req.body);
@@ -172,7 +203,6 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Cap active reports per verified TENANT account to prevent spam
     if (req.user!.orgRole === OrgRole.TENANT) {
       const openTenantCount = await prisma.workOrder.count({
         where: {
@@ -189,6 +219,9 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       }
     }
 
+    const now = new Date();
+    const slaDueAt = computeSlaDueAt(data.priority, now, data.expectedCompletionAt);
+
     const workOrder = await prisma.$transaction(async (tx) => {
       const created = await tx.workOrder.create({
         data: {
@@ -202,6 +235,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
           faultCategory: data.faultCategory ?? null,
           evidenceUrls: data.evidenceUrls,
           expectedCompletionAt: data.expectedCompletionAt ?? null,
+          slaDueAt,
           version: 1,
         },
       });
@@ -221,6 +255,31 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
         include: workOrderDetailInclude,
       });
     });
+
+    // Post-commit operational intelligence side-effects
+    const managerIds = await getActiveManagerIds(organizationId, reporterId);
+    await Promise.all([
+      scheduleSlaCheck(workOrder.id, organizationId, slaDueAt),
+      recordAuditLog({
+        organizationId,
+        actorUserId: reporterId,
+        action: AuditAction.WORK_ORDER_CREATED,
+        entityType: 'WORK_ORDER',
+        entityId: workOrder.id,
+        summary: `Reported "${workOrder.title}" (${workOrder.priority}) on ${asset.name}`,
+        metadata: { assetId: asset.id, priority: workOrder.priority, slaDueAt: slaDueAt.toISOString() },
+      }),
+      enqueueNotifications(
+        managerIds.map((userId) => ({
+          organizationId,
+          userId,
+          workOrderId: workOrder.id,
+          type: NotificationType.WORK_ORDER_CREATED,
+          title: `New ${workOrder.priority} Fault Report`,
+          message: `"${workOrder.title}" reported on ${asset.name}.`,
+        }))
+      ),
+    ]);
 
     res.status(201).json({
       ...workOrder,
@@ -243,7 +302,6 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
     const organizationId = req.user!.organizationId;
     const where: Prisma.WorkOrderWhereInput = { organizationId };
 
-    // Strict isolation: TENANT can only ever view reports they submitted
     if (req.user!.orgRole === OrgRole.TENANT) {
       where.reporterId = req.user!.userId;
     } else if (typeof req.query.reporterId === 'string' && req.query.reporterId.trim()) {
@@ -350,7 +408,7 @@ router.get('/:id', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// PATCH /api/work-orders/:id/assign - Assign or reassign technician (ADMIN / FACILITY_MANAGER)
+// PATCH /api/work-orders/:id/assign - Assign technician + notify assignee + sync SLA
 router.patch(
   '/:id/assign',
   requireRole(OrgRole.ADMIN, OrgRole.FACILITY_MANAGER),
@@ -392,7 +450,6 @@ router.patch(
         return;
       }
 
-      // Verify assignee is an active (non-suspended) staff member in this organization
       const technicianMembership = await prisma.organizationMember.findFirst({
         where: {
           organizationId,
@@ -413,11 +470,16 @@ router.patch(
       }
 
       const nextStatus = WorkOrderStatus.ASSIGNED;
-      const techName = `${technicianMembership.user.firstName} ${technicianMembership.user.lastName}`;
+      const techName = `${technicianMembership.user.firstName} ${technicianMembership.user.lastName}`.trim();
       const defaultNote =
         existing.assignedTechnicianId && existing.assignedTechnicianId !== assignedTechnicianId
           ? `Reassigned to ${techName}`
           : `Assigned to ${techName}`;
+
+      const nextSlaDueAt =
+        expectedCompletionAt !== undefined
+          ? computeSlaDueAt(existing.priority, existing.createdAt, expectedCompletionAt)
+          : undefined;
 
       const updatedWorkOrder = await prisma.$transaction(async (tx) => {
         const result = await tx.workOrder.updateMany({
@@ -426,6 +488,7 @@ router.patch(
             assignedTechnicianId,
             status: nextStatus,
             ...(expectedCompletionAt !== undefined ? { expectedCompletionAt } : {}),
+            ...(nextSlaDueAt !== undefined ? { slaDueAt: nextSlaDueAt } : {}),
             version: { increment: 1 },
           },
         });
@@ -440,7 +503,7 @@ router.patch(
             changedByUserId: req.user!.userId,
             oldStatus: existing.status,
             newStatus: nextStatus,
-            notes: notes ? `${defaultNote} — ${notes}` : defaultNote,
+            notes: notes ? `${defaultNote} - ${notes}` : defaultNote,
           },
         });
 
@@ -449,6 +512,39 @@ router.patch(
           include: workOrderDetailInclude,
         });
       });
+
+      const sideEffects: Promise<unknown>[] = [
+        recordAuditLog({
+          organizationId,
+          actorUserId: req.user!.userId,
+          action: AuditAction.WORK_ORDER_ASSIGNED,
+          entityType: 'WORK_ORDER',
+          entityId: id,
+          summary: `${defaultNote} on "${updatedWorkOrder.title}"`,
+          metadata: { assignedTechnicianId, previousStatus: existing.status },
+        }),
+      ];
+
+      if (nextSlaDueAt && !existing.slaBreachedAt) {
+        sideEffects.push(scheduleSlaCheck(id, organizationId, nextSlaDueAt));
+      }
+
+      if (assignedTechnicianId !== req.user!.userId) {
+        sideEffects.push(
+          enqueueNotifications([
+            {
+              organizationId,
+              userId: assignedTechnicianId,
+              workOrderId: id,
+              type: NotificationType.WORK_ORDER_ASSIGNED,
+              title: `New Job Assigned: ${updatedWorkOrder.title}`,
+              message: `${updatedWorkOrder.priority} priority job on ${updatedWorkOrder.asset.name}. Please accept or decline.`,
+            },
+          ])
+        );
+      }
+
+      await Promise.all(sideEffects);
 
       res.json({
         ...updatedWorkOrder,
@@ -470,7 +566,7 @@ router.patch(
   }
 );
 
-// PATCH /api/work-orders/:id/respond - Assigned worker ACCEPTS (-> IN_PROGRESS) or REJECTS (-> UNDER_REVIEW, unassigned)
+// PATCH /api/work-orders/:id/respond - Assigned worker ACCEPTS or REJECTS assignment
 router.patch(
   '/:id/respond',
   requireRole(OrgRole.TECHNICIAN, OrgRole.FACILITY_MANAGER, OrgRole.ADMIN),
@@ -537,7 +633,7 @@ router.patch(
               changedByUserId: req.user!.userId,
               oldStatus: WorkOrderStatus.ASSIGNED,
               newStatus: WorkOrderStatus.IN_PROGRESS,
-              notes: notes ? `Assignment accepted — ${notes}` : 'Technician accepted assignment',
+              notes: notes ? `Assignment accepted - ${notes}` : 'Technician accepted assignment',
             },
           });
 
@@ -565,7 +661,6 @@ router.patch(
             });
           }
         } else {
-          // REJECT assignment: return ticket to manager triage queue unassigned
           const result = await tx.workOrder.updateMany({
             where: { id, organizationId, version },
             data: {
@@ -594,6 +689,54 @@ router.patch(
         });
       });
 
+      const sideEffects: Promise<unknown>[] = [
+        recordAuditLog({
+          organizationId,
+          actorUserId: req.user!.userId,
+          action: AuditAction.WORK_ORDER_RESPONDED,
+          entityType: 'WORK_ORDER',
+          entityId: id,
+          summary:
+            action === 'ACCEPT'
+              ? `Technician accepted "${updatedWorkOrder.title}"`
+              : `Technician declined "${updatedWorkOrder.title}": ${notes}`,
+          metadata: { action, notes: notes ?? null },
+        }),
+      ];
+
+      if (action === 'ACCEPT') {
+        if (updatedWorkOrder.reporterId && updatedWorkOrder.reporterId !== req.user!.userId) {
+          sideEffects.push(
+            enqueueNotifications([
+              {
+                organizationId,
+                userId: updatedWorkOrder.reporterId,
+                workOrderId: id,
+                type: NotificationType.WORK_ORDER_STATUS_CHANGED,
+                title: `Repair Started: ${updatedWorkOrder.title}`,
+                message: `A technician has accepted your report on ${updatedWorkOrder.asset.name} and started repair.`,
+              },
+            ])
+          );
+        }
+      } else {
+        const managerIds = await getActiveManagerIds(organizationId, req.user!.userId);
+        sideEffects.push(
+          enqueueNotifications(
+            managerIds.map((userId) => ({
+              organizationId,
+              userId,
+              workOrderId: id,
+              type: NotificationType.WORK_ORDER_DECLINED,
+              title: `Assignment Declined: ${updatedWorkOrder.title}`,
+              message: `Returned to triage on ${updatedWorkOrder.asset.name}. Reason: ${notes}`,
+            }))
+          )
+        );
+      }
+
+      await Promise.all(sideEffects);
+
       res.json({
         ...updatedWorkOrder,
         allowedNextStatuses: getAllowedNextStatuses(
@@ -614,7 +757,7 @@ router.patch(
   }
 );
 
-// PATCH /api/work-orders/:id/status - Governed status transition + AssetHistory sync
+// PATCH /api/work-orders/:id/status - Governed status transition + SLA & notification sync
 router.patch('/:id/status', async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = transitionStatusSchema.safeParse(req.body);
@@ -708,7 +851,6 @@ router.patch('/:id/status', async (req: Request, res: Response): Promise<void> =
         },
       });
 
-      // Asset sync: moving to IN_PROGRESS puts non-retired assets into MAINTENANCE
       if (
         targetStatus === WorkOrderStatus.IN_PROGRESS &&
         existing.asset.status !== AssetStatus.MAINTENANCE &&
@@ -734,7 +876,6 @@ router.patch('/:id/status', async (req: Request, res: Response): Promise<void> =
         });
       }
 
-      // Asset sync: VERIFIED records a permanent REPAIR event and restores OPERATIONAL if no other active WOs exist
       if (targetStatus === WorkOrderStatus.VERIFIED) {
         await tx.assetHistory.create({
           data: {
@@ -789,6 +930,109 @@ router.patch('/:id/status', async (req: Request, res: Response): Promise<void> =
         include: workOrderDetailInclude,
       });
     });
+
+    // Post-commit SLA & notification sync
+    const sideEffects: Promise<unknown>[] = [
+      recordAuditLog({
+        organizationId,
+        actorUserId: req.user!.userId,
+        action: AuditAction.WORK_ORDER_STATUS_CHANGED,
+        entityType: 'WORK_ORDER',
+        entityId: id,
+        summary: `Changed "${updatedWorkOrder.title}" from ${existing.status} to ${targetStatus}`,
+        metadata: { oldStatus: existing.status, newStatus: targetStatus },
+      }),
+    ];
+
+    if (SLA_TERMINATING_STATUSES.has(targetStatus)) {
+      sideEffects.push(cancelSlaCheck(id));
+    } else if (
+      existing.status === WorkOrderStatus.RESOLVED &&
+      targetStatus === WorkOrderStatus.IN_PROGRESS &&
+      existing.slaDueAt &&
+      !existing.slaBreachedAt
+    ) {
+      sideEffects.push(scheduleSlaCheck(id, organizationId, existing.slaDueAt));
+    }
+
+    const recipients = new Set<string>();
+    if (targetStatus === WorkOrderStatus.RESOLVED) {
+      const managerIds = await getActiveManagerIds(organizationId, req.user!.userId);
+      managerIds.forEach((uid) => recipients.add(uid));
+      if (updatedWorkOrder.reporterId && updatedWorkOrder.reporterId !== req.user!.userId) {
+        recipients.add(updatedWorkOrder.reporterId);
+      }
+
+      sideEffects.push(
+        enqueueNotifications(
+          Array.from(recipients).map((userId) => ({
+            organizationId,
+            userId,
+            workOrderId: id,
+            type: NotificationType.WORK_ORDER_RESOLVED,
+            title: `Work Order Resolved: ${updatedWorkOrder.title}`,
+            message: `Repair marked RESOLVED on ${updatedWorkOrder.asset.name} and awaiting verification.`,
+          }))
+        )
+      );
+    } else if (targetStatus === WorkOrderStatus.ON_HOLD) {
+      const managerIds = await getActiveManagerIds(organizationId, req.user!.userId);
+      managerIds.forEach((uid) => recipients.add(uid));
+      if (updatedWorkOrder.reporterId && updatedWorkOrder.reporterId !== req.user!.userId) {
+        recipients.add(updatedWorkOrder.reporterId);
+      }
+      if (
+        updatedWorkOrder.assignedTechnicianId &&
+        updatedWorkOrder.assignedTechnicianId !== req.user!.userId
+      ) {
+        recipients.add(updatedWorkOrder.assignedTechnicianId);
+      }
+
+      sideEffects.push(
+        enqueueNotifications(
+          Array.from(recipients).map((userId) => ({
+            organizationId,
+            userId,
+            workOrderId: id,
+            type: NotificationType.WORK_ORDER_STATUS_CHANGED,
+            title: `Work Order Put ON HOLD: ${updatedWorkOrder.title}`,
+            message: `Ticket on ${updatedWorkOrder.asset.name} moved from ${existing.status} to ON_HOLD.${notes ? ` Reason: ${notes}` : ''}`,
+          }))
+        )
+      );
+    } else {
+      if (
+        existing.status === WorkOrderStatus.ON_HOLD &&
+        targetStatus === WorkOrderStatus.IN_PROGRESS
+      ) {
+        const managerIds = await getActiveManagerIds(organizationId, req.user!.userId);
+        managerIds.forEach((uid) => recipients.add(uid));
+      }
+      if (updatedWorkOrder.reporterId && updatedWorkOrder.reporterId !== req.user!.userId) {
+        recipients.add(updatedWorkOrder.reporterId);
+      }
+      if (
+        updatedWorkOrder.assignedTechnicianId &&
+        updatedWorkOrder.assignedTechnicianId !== req.user!.userId
+      ) {
+        recipients.add(updatedWorkOrder.assignedTechnicianId);
+      }
+
+      sideEffects.push(
+        enqueueNotifications(
+          Array.from(recipients).map((userId) => ({
+            organizationId,
+            userId,
+            workOrderId: id,
+            type: NotificationType.WORK_ORDER_STATUS_CHANGED,
+            title: `Status Updated (${targetStatus}): ${updatedWorkOrder.title}`,
+            message: `Ticket on ${updatedWorkOrder.asset.name} moved from ${existing.status} to ${targetStatus}.${notes ? ` Note: ${notes}` : ''}`,
+          }))
+        )
+      );
+    }
+
+    await Promise.all(sideEffects);
 
     res.json({
       ...updatedWorkOrder,

@@ -9,6 +9,7 @@ import {
   getWorkOrderStatusStyle,
 } from '../types/workOrder';
 import type { WorkOrder } from '../types/workOrder';
+import NotificationBell from '../components/NotificationBell';
 
 const ACTIVE_STATUSES = new Set([
   'OPEN',
@@ -94,6 +95,7 @@ export default function TenantHome() {
         </div>
 
         <div style={{ display: 'flex', gap: '10px' }}>
+          <NotificationBell />
           <button
             onClick={() => navigate('/profile')}
             style={{ padding: '8px 14px', backgroundColor: '#343a40', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
