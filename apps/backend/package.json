@@ -3,8 +3,11 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "worker": "tsx watch src/workers/index.ts",
     "build": "tsc",
-    "worker": "tsx watch src/workers/index.ts"
+    "start": "node dist/index.js",
+    "start:worker": "node dist/workers/index.js",
+    "test": "tsx --test src/__tests__/*.test.ts"
   },
   "dependencies": {
     "@fixtrace/shared-types": "*",

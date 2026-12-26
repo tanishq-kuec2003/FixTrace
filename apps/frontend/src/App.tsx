@@ -19,6 +19,7 @@ import ReportFault from './pages/ReportFault';
 import WorkOrderDetails from './pages/WorkOrderDetails';
 import Analytics from './pages/Analytics';
 import AuditLogs from './pages/AuditLogs';
+import AssetPassport from './pages/AssetPassport';
 
 function HomeRedirect() {
   const { user, loading } = useAuth();
@@ -118,6 +119,15 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={[...STAFF_ROLES]}>
                 <AssetDetails />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/assets/:id/passport"
+            element={
+              <ProtectedRoute allowedRoles={[...STAFF_ROLES]}>
+                <AssetPassport />
               </ProtectedRoute>
             }
           />

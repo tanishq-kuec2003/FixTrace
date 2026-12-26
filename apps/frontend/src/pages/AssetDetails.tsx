@@ -49,7 +49,6 @@ export default function AssetDetails() {
   const [formError, setFormError] = useState('');
   const [copiedQr, setCopiedQr] = useState(false);
 
-  // Worker field update state
   const [fieldStatus, setFieldStatus] = useState<AssetStatus>(
     initialAsset?.status ?? 'OPERATIONAL'
   );
@@ -59,7 +58,6 @@ export default function AssetDetails() {
   const [fieldMessage, setFieldMessage] = useState('');
   const [fieldError, setFieldError] = useState('');
 
-  // Form state for legacy log
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState('OPEN');
@@ -267,7 +265,13 @@ export default function AssetDetails() {
         </button>
 
         {asset && (
-          <div style={{ display: 'flex', gap: '10px' }}>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => navigate(`/assets/${asset.id}/passport`)}
+              style={{ padding: '8px 16px', backgroundColor: '#6610f2', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+            >
+              Digital Passport
+            </button>
             {asset.status !== 'RETIRED' && (
               <button
                 onClick={() => navigate(`/work-orders/new?assetId=${asset.id}`)}
@@ -292,7 +296,6 @@ export default function AssetDetails() {
 
       {asset && (
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 230px', gap: '20px', marginBottom: '30px' }}>
-          {/* Asset Specifications Card */}
           <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', backgroundColor: '#f8f9fa' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
               <h2 style={{ margin: 0, color: '#333' }}>{asset.name}</h2>
@@ -313,7 +316,6 @@ export default function AssetDetails() {
             </div>
           </div>
 
-          {/* QR Code Label Card */}
           <div style={{ border: '1px solid #ddd', padding: '16px', borderRadius: '8px', backgroundColor: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
             <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#555' }}>Asset QR Label</div>
             <div ref={qrContainerRef} style={{ padding: '8px', backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '4px' }}>
@@ -342,7 +344,6 @@ export default function AssetDetails() {
         </div>
       )}
 
-      {/* Field Status & Inspection Update Card (Technicians & Managers) */}
       {asset && !loadError && canWriteLogs && (!isTechnician || asset.status !== 'RETIRED') && (
         <div style={{ border: '1px solid #b6d4fe', backgroundColor: '#f8fbff', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
           <h3 style={{ marginTop: 0 }}>Field Status & Inspection Update</h3>
@@ -415,7 +416,6 @@ export default function AssetDetails() {
         </div>
       )}
 
-      {/* Asset Work Orders Panel */}
       {asset && !loadError && (
         <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
@@ -476,7 +476,6 @@ export default function AssetDetails() {
         </div>
       )}
 
-      {/* Asset Lifecycle History Timeline */}
       {asset && !loadError && (
         <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
           <h3 style={{ marginTop: 0 }}>Asset Lifecycle History</h3>
@@ -507,7 +506,6 @@ export default function AssetDetails() {
         </div>
       )}
 
-      {/* Legacy quick notes form (kept until MaintenanceLog retirement) */}
       {asset && !loadError && canWriteLogs && (
         <div style={{ border: '1px solid #ddd', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
           <h3 style={{ marginTop: 0 }}>Quick Maintenance Note (Legacy)</h3>
@@ -563,7 +561,6 @@ export default function AssetDetails() {
         </div>
       )}
 
-      {/* Legacy Maintenance History List */}
       {asset && !loadError && (
         <>
           <h3>Maintenance History (Legacy)</h3>

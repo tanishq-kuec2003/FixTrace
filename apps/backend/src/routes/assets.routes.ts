@@ -510,7 +510,7 @@ router.patch(
           historyEntries.push({
             assetId,
             eventType: AssetEventType.STATUS_CHANGE,
-            description: `Field update: status changed from ${existingAsset.status} to ${status}${inspectionNote ? ` — ${inspectionNote}` : ''}`,
+            description: `Field update: status changed from ${existingAsset.status} to ${status}${inspectionNote ? ` - ${inspectionNote}` : ''}`,
             metadata: {
               oldStatus: existingAsset.status,
               newStatus: status,

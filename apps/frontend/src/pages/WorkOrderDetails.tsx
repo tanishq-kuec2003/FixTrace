@@ -12,6 +12,10 @@ import {
   getWorkOrderStatusStyle,
 } from '../types/workOrder';
 import type { WorkOrder, WorkOrderStatus } from '../types/workOrder';
+import type {
+  TechnicianRecommendation,
+  WorkOrderBriefing,
+} from '../types/intelligence';
 
 interface OrgMember {
   id: string;
@@ -65,6 +69,13 @@ export default function WorkOrderDetails() {
   const [responding, setResponding] = useState(false);
   const [respondError, setRespondError] = useState('');
 
+  const [briefing, setBriefing] = useState<WorkOrderBriefing | null>(null);
+  const [loadingBriefing, setLoadingBriefing] = useState(false);
+  const [briefingError, setBriefingError] = useState('');
+
+  const [recommendations, setRecommendations] = useState<TechnicianRecommendation[]>([]);
+  const [loadingRecs, setLoadingRecs] = useState(false);
+
   const isManager =
     user?.orgRole === 'ADMIN' || user?.orgRole === 'FACILITY_MANAGER';
   const isTenant = user?.orgRole === 'TENANT';
@@ -89,6 +100,8 @@ export default function WorkOrderDetails() {
     setTransitionNote('');
     setRespondNote('');
     setRespondError('');
+    setBriefing(null);
+    setBriefingError('');
   }, []);
 
   const loadWorkOrder = useCallback(async () => {
@@ -132,6 +145,36 @@ export default function WorkOrderDetails() {
         .catch(() => {});
     }
   }, [id, isManager, backTarget, loadWorkOrder, navigate]);
+
+  const workOrderStatus = workOrder?.status;
+  const workOrderVersion = workOrder?.version;
+
+  useEffect(() => {
+    if (!id || !isManager || !workOrderStatus) return;
+    if (!ASSIGNABLE_WORK_ORDER_STATUSES.includes(workOrderStatus)) {
+      setRecommendations([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingRecs(true);
+
+    api
+      .get<{ recommendations: TechnicianRecommendation[] }>(
+        `/intelligence/recommend-technician/${id}`
+      )
+      .then((res) => {
+        if (!cancelled) setRecommendations(res.data.recommendations);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingRecs(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, isManager, workOrderStatus, workOrderVersion]);
 
   const handleAssign = async (e: FormEvent) => {
     e.preventDefault();
@@ -264,6 +307,25 @@ export default function WorkOrderDetails() {
       setCommentError(err.response?.data?.message || 'Failed to post update.');
     } finally {
       setPostingComment(false);
+    }
+  };
+
+  const handleGenerateBriefing = async () => {
+    if (!workOrder) return;
+    setBriefingError('');
+    setLoadingBriefing(true);
+
+    try {
+      const res = await api.get<WorkOrderBriefing>(
+        `/intelligence/work-orders/${workOrder.id}/summary`
+      );
+      setBriefing(res.data);
+    } catch (err: any) {
+      setBriefingError(
+        err.response?.data?.message || 'Failed to generate fault briefing.'
+      );
+    } finally {
+      setLoadingBriefing(false);
     }
   };
 
@@ -461,6 +523,63 @@ export default function WorkOrderDetails() {
         )}
       </div>
 
+      {!isTenant && (
+        <div style={{ border: '1px solid #d0bfff', backgroundColor: '#f8f5ff', borderRadius: '8px', padding: '18px 20px', marginBottom: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <h3 style={{ margin: '0 0 2px 0', color: '#4a1d96' }}>Smart Fault Briefing</h3>
+              <div style={{ fontSize: '12px', color: '#666' }}>
+                Condenses fault history, SLA state, and update notes into a quick technician briefing.
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={loadingBriefing}
+              onClick={handleGenerateBriefing}
+              style={{ padding: '8px 14px', backgroundColor: '#6610f2', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px' }}
+            >
+              {loadingBriefing
+                ? 'Analyzing...'
+                : briefing
+                ? 'Refresh Briefing'
+                : 'Generate Briefing'}
+            </button>
+          </div>
+
+          {briefingError && (
+            <p style={{ color: '#dc3545', fontSize: '13px', margin: '10px 0 0 0' }}>
+              {briefingError}
+            </p>
+          )}
+
+          {briefing && (
+            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid #e2d9f3' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <strong style={{ fontSize: '13px', color: '#333' }}>Summary</strong>
+                <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', backgroundColor: '#e2d9f3', color: '#4a1d96', fontWeight: 'bold' }}>
+                  {briefing.source === 'llm' ? 'AI Assisted' : 'Rule Engine'}
+                </span>
+              </div>
+              <p style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#222' }}>
+                {briefing.summary}
+              </p>
+
+              {briefing.keyFindings.length > 0 && (
+                <ul style={{ margin: '0 0 10px 0', paddingLeft: '18px', fontSize: '13px', color: '#444', lineHeight: 1.5 }}>
+                  {briefing.keyFindings.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              )}
+
+              <div style={{ padding: '8px 12px', backgroundColor: '#ffffff', border: '1px solid #e2d9f3', borderRadius: '6px', fontSize: '13px', color: '#222' }}>
+                <strong>Recommended Next Step:</strong> {briefing.recommendedNextStep}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {canRespondAssignment && (
         <div style={{ border: '2px solid #0d6efd', backgroundColor: '#f8fbff', borderRadius: '8px', padding: '18px 20px', marginBottom: '24px' }}>
           <h3 style={{ margin: '0 0 6px 0' }}>Respond to Assignment</h3>
@@ -504,6 +623,67 @@ export default function WorkOrderDetails() {
                 {workOrder.assignedTechnicianId ? 'Reassign Technician' : 'Assign Technician'}
               </h3>
               {assignError && <p style={{ color: '#dc3545', fontSize: '13px' }}>{assignError}</p>}
+
+              {(loadingRecs || recommendations.length > 0) && (
+                <div style={{ marginBottom: '14px', padding: '10px 12px', backgroundColor: '#f8fbff', border: '1px solid #cfe2ff', borderRadius: '6px' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#084298', marginBottom: '8px' }}>
+                    Recommended Technicians
+                  </div>
+                  {loadingRecs ? (
+                    <div style={{ fontSize: '12px', color: '#666' }}>Scoring team availability...</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {recommendations.slice(0, 3).map((rec) => {
+                        const isPicked = selectedTechId === rec.userId;
+                        return (
+                          <div
+                            key={rec.userId}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '8px',
+                              padding: '8px 10px',
+                              borderRadius: '4px',
+                              backgroundColor: isPicked ? '#e7f1ff' : '#fff',
+                              border: isPicked ? '1px solid #0d6efd' : '1px solid #dee2e6',
+                            }}
+                          >
+                            <div style={{ fontSize: '12px' }}>
+                              <div style={{ fontWeight: 'bold', color: '#222' }}>
+                                {rec.name}{' '}
+                                <span style={{ color: '#198754', marginLeft: '4px' }}>
+                                  Score {rec.score}/100
+                                </span>
+                              </div>
+                              <div style={{ color: '#555' }}>
+                                {rec.reasons.slice(0, 2).join(' • ')}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTechId(rec.userId)}
+                              style={{
+                                padding: '5px 10px',
+                                backgroundColor: isPicked ? '#0d6efd' : '#e9ecef',
+                                color: isPicked ? '#fff' : '#222',
+                                border: 'none',
+                                borderRadius: '4px',
+                                cursor: 'pointer',
+                                fontSize: '11px',
+                                fontWeight: 'bold',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {isPicked ? 'Selected' : 'Select'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <form onSubmit={handleAssign} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div>

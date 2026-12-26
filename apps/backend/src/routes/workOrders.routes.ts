@@ -84,6 +84,19 @@ const optionalNullableDate = z
     return new Date(val);
   });
 
+const httpUrlSchema = z
+  .string()
+  .trim()
+  .url('Each evidence URL must be a valid URL')
+  .refine((val) => {
+    try {
+      const protocol = new URL(val).protocol;
+      return protocol === 'http:' || protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'Evidence URLs must use http:// or https://');
+
 const createWorkOrderSchema = z
   .object({
     assetId: z.string().trim().min(1).optional(),
@@ -93,7 +106,7 @@ const createWorkOrderSchema = z
     priority: z.nativeEnum(WorkOrderPriority).optional().default(WorkOrderPriority.MEDIUM),
     faultCategory: optionalNullableString,
     evidenceUrls: z
-      .array(z.string().trim().url('Each evidence URL must be a valid URL'))
+      .array(httpUrlSchema)
       .max(10, 'Maximum 10 evidence URLs allowed')
       .optional()
       .default([]),
@@ -171,7 +184,6 @@ const ASSIGNABLE_ROLES: OrgRole[] = [
 
 router.use(requireAuth);
 
-// POST /api/work-orders - Report a fault + schedule SLA + notify managers
 router.post('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = createWorkOrderSchema.safeParse(req.body);
@@ -220,7 +232,9 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
     }
 
     const now = new Date();
-    const slaDueAt = computeSlaDueAt(data.priority, now, data.expectedCompletionAt);
+    const expectedCompletionAt =
+      req.user!.orgRole === OrgRole.TENANT ? null : data.expectedCompletionAt ?? null;
+    const slaDueAt = computeSlaDueAt(data.priority, now, expectedCompletionAt);
 
     const workOrder = await prisma.$transaction(async (tx) => {
       const created = await tx.workOrder.create({
@@ -234,7 +248,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
           description: data.description,
           faultCategory: data.faultCategory ?? null,
           evidenceUrls: data.evidenceUrls,
-          expectedCompletionAt: data.expectedCompletionAt ?? null,
+          expectedCompletionAt,
           slaDueAt,
           version: 1,
         },
@@ -256,7 +270,6 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       });
     });
 
-    // Post-commit operational intelligence side-effects
     const managerIds = await getActiveManagerIds(organizationId, reporterId);
     await Promise.all([
       scheduleSlaCheck(workOrder.id, organizationId, slaDueAt),
@@ -296,7 +309,6 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// GET /api/work-orders - List & filter organization work orders
 router.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const organizationId = req.user!.organizationId;
@@ -369,7 +381,6 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// GET /api/work-orders/:id - Single work order with audit trail + allowed next transitions
 router.get('/:id', async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
@@ -408,7 +419,6 @@ router.get('/:id', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// PATCH /api/work-orders/:id/assign - Assign technician + notify assignee + sync SLA
 router.patch(
   '/:id/assign',
   requireRole(OrgRole.ADMIN, OrgRole.FACILITY_MANAGER),
@@ -566,7 +576,6 @@ router.patch(
   }
 );
 
-// PATCH /api/work-orders/:id/respond - Assigned worker ACCEPTS or REJECTS assignment
 router.patch(
   '/:id/respond',
   requireRole(OrgRole.TECHNICIAN, OrgRole.FACILITY_MANAGER, OrgRole.ADMIN),
@@ -757,7 +766,6 @@ router.patch(
   }
 );
 
-// PATCH /api/work-orders/:id/status - Governed status transition + SLA & notification sync
 router.patch('/:id/status', async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = transitionStatusSchema.safeParse(req.body);
@@ -931,7 +939,6 @@ router.patch('/:id/status', async (req: Request, res: Response): Promise<void> =
       });
     });
 
-    // Post-commit SLA & notification sync
     const sideEffects: Promise<unknown>[] = [
       recordAuditLog({
         organizationId,
@@ -1053,7 +1060,6 @@ router.patch('/:id/status', async (req: Request, res: Response): Promise<void> =
   }
 });
 
-// POST /api/work-orders/:id/updates - Add an activity/progress comment without changing status
 router.post('/:id/updates', async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = addUpdateNoteSchema.safeParse(req.body);

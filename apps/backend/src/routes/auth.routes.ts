@@ -324,15 +324,22 @@ router.post('/otp/verify', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    if (
-      !qrAsset &&
-      existingUser &&
-      !existingUser.organizationMembers.some((m) => m.role === OrgRole.TENANT)
-    ) {
-      res.status(403).json({
-        message: 'Staff accounts must sign in using the Staff (Email & Password) tab.',
-      });
-      return;
+    if (existingUser) {
+      const targetMembership = qrAsset
+        ? existingUser.organizationMembers.find(
+            (m) => m.organizationId === qrAsset!.organizationId
+          )
+        : existingUser.organizationMembers.find((m) => m.role === OrgRole.TENANT);
+
+      if (
+        (qrAsset && targetMembership && targetMembership.role !== OrgRole.TENANT) ||
+        (!qrAsset && !targetMembership)
+      ) {
+        res.status(403).json({
+          message: 'Staff accounts must sign in using the Staff (Email & Password) tab.',
+        });
+        return;
+      }
     }
 
     let needsProfile = false;

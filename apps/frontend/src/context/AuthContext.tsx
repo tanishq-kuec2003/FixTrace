@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
+import axios from 'axios';
 import api from '../lib/api';
 
 export type OrgRole =
@@ -98,9 +99,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setUser(authUser);
       return authUser;
-    } catch {
-      localStorage.removeItem('token');
-      setUser(null);
+    } catch (err: unknown) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (status === 401 || status === 403) {
+        localStorage.removeItem('token');
+        setUser(null);
+      }
       return null;
     } finally {
       setLoading(false);
